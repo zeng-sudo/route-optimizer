@@ -40,12 +40,18 @@ final class RouteViewController: UIViewController, WKNavigationDelegate, WKScrip
     }
 
     private func loadLocalHTML() {
-        guard let url = Bundle.main.url(forResource: "route-optimizer-standalone",
-                                        withExtension: "html", subdirectory: "Resources") else {
+        // XcodeGen 会把 Resources 目录下的文件直接拍平到 App bundle 根目录，
+        // 因此这里先尝试根目录，再尝试 Resources 子目录，确保两种打包方式都能找到。
+        var url = Bundle.main.url(forResource: "route-optimizer-standalone", withExtension: "html")
+        if url == nil {
+            url = Bundle.main.url(forResource: "route-optimizer-standalone",
+                                  withExtension: "html", subdirectory: "Resources")
+        }
+        guard let htmlURL = url else {
             showFatal("未找到内置页面 route-optimizer-standalone.html")
             return
         }
-        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        webView.loadFileURL(htmlURL, allowingReadAccessTo: htmlURL.deletingLastPathComponent())
     }
 
     private func showFatal(_ msg: String) {
