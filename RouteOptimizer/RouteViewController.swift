@@ -1,7 +1,9 @@
 import UIKit
 import WebKit
+import Network
 
-/// 主控制器：WKWebView 加载本地单文件 HTML，
+/// 主控制器：内置极简本地 HTTP 服务器，用 http://127.0.0.1 加载单文件 HTML，
+/// 使网页 origin 为 localhost（与网页版一致），从而让高德 JS Key 的域名白名单校验通过。
 /// 通过注入 JS 拦截 /api/ai/* 请求，转交原生 Swift 调豆包方舟 API，
 /// 并处理高德 URL Scheme 跳转（amapuri:// / iosamap://）。
 final class RouteViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
@@ -11,16 +13,22 @@ final class RouteViewController: UIViewController, WKNavigationDelegate, WKScrip
     private var pendingAI: [String: (kind: String, resolveJS: String)] = [:]
     private var aiSeq = 0
 
+    // 本地 HTTP 服务器
+    private var httpServer: LocalHTTPServer?
+    private var serverPort: UInt16 = 0
+
     // MARK: - 生命周期
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .white
 
         let config = WKWebViewConfiguration()
         let handler = URLSchemeHandler()
         config.setURLSchemeHandler(handler, forURLScheme: "amapuri")
         config.setURLSchemeHandler(handler, forURLScheme: "iosamap")
         config.setURLSchemeHandler(handler, forURLScheme: "androidamap")
+        config.setURLSchemeHandler(handler, forURLScheme: "amap")
 
         let contentController = config.userContentController
         contentController.add(self, name: "native")
@@ -34,14 +42,46 @@ final class RouteViewController: UIViewController, WKNavigationDelegate, WKScrip
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.allowsBackForwardNavigationGestures = true
         webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        webView.isOpaque = false
+        webView.backgroundColor = .white
         view.addSubview(webView)
 
-        loadLocalHTML()
+        startServerAndLoad()
     }
 
-    private func loadLocalHTML() {
-        // XcodeGen 会把 Resources 目录下的文件直接拍平到 App bundle 根目录，
-        // 因此这里先尝试根目录，再尝试 Resources 子目录，确保两种打包方式都能找到。
+    // MARK: - 本地 HTTP 服务器（解决 file:// 下高德 JS Key 白名单校验失败）
+
+    private func startServerAndLoad() {
+        guard let htmlData = loadHTMLData() else {
+            showFatal("未找到内置页面 route-optimizer-standalone.html")
+            return
+        }
+        // 把 HTML 数据交给服务器持有，服务器负责返回
+        let server = LocalHTTPServer(htmlData: htmlData)
+        do {
+            let port = try server.start()
+            httpServer = server
+            serverPort = port
+            let url = URL(string: "http://127.0.0.1:\(port)/route-optimizer-standalone.html")!
+            webView.load(URLRequest(url: url))
+        } catch {
+            // 兜底：服务器启动失败则退回 file:// 加载（高德可能仍失败，但不至于白屏）
+            httpServer = nil
+            loadLocalHTMLFallback()
+        }
+    }
+
+    private func loadHTMLData() -> Data? {
+        var url = Bundle.main.url(forResource: "route-optimizer-standalone", withExtension: "html")
+        if url == nil {
+            url = Bundle.main.url(forResource: "route-optimizer-standalone",
+                                  withExtension: "html", subdirectory: "Resources")
+        }
+        guard let htmlURL = url else { return nil }
+        return try? Data(contentsOf: htmlURL)
+    }
+
+    private func loadLocalHTMLFallback() {
         var url = Bundle.main.url(forResource: "route-optimizer-standalone", withExtension: "html")
         if url == nil {
             url = Bundle.main.url(forResource: "route-optimizer-standalone",
@@ -66,12 +106,17 @@ final class RouteViewController: UIViewController, WKNavigationDelegate, WKScrip
 
     // MARK: - 桥接 JS（注入到网页）
 
-    /// 在 document 开始时注入：包一层 window.fetch，把 AI 请求转给原生。
-    /// 原生完成后通过 window.__nativeAIResult(id, json) 回填，promise resolve。
+    /// 在 document 开始时注入：
+    /// 1. 标记处于 App 内环境，供网页端识别（豆包已原生集成、跳过本地代理检测）。
+    /// 2. 包一层 window.fetch，把 AI 请求转给原生。
     static let bridgeJS = """
     (function(){
       if (window.__routeBridgeInstalled) return;
       window.__routeBridgeInstalled = true;
+
+      // App 内环境标记：网页端据此认为豆包/算路服务已原生集成、无需本地 Node 代理
+      window.__nativeAppEnv = true;
+
       var pending = {};
       var seq = 0;
 
@@ -221,6 +266,76 @@ final class RouteViewController: UIViewController, WKNavigationDelegate, WKScrip
         }
 
         decisionHandler(.allow)
+    }
+}
+
+/// 极简本地 HTTP 服务器：用 Network.framework 监听 127.0.0.1 的随机端口，
+/// 对任意请求返回内置的单文件 HTML（content-type: text/html）。
+/// 目的：让 WKWebView 以 http://127.0.0.1 加载页面，origin 为 localhost，
+/// 从而通过高德 JS Key 的域名白名单校验，解决 file:// 下地图脚本加载失败的问题。
+final class LocalHTTPServer {
+
+    private let htmlData: Data
+    private var listener: NWListener?
+    private var port: UInt16 = 0
+
+    init(htmlData: Data) {
+        self.htmlData = htmlData
+    }
+
+    func start() throws -> UInt16 {
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+
+        let listener = try NWListener(using: params)
+        self.listener = listener
+
+        // 监听 127.0.0.1 的随机端口（0 表示系统自动分配）
+        listener.newConnectionHandler = { [weak self] connection in
+            self?.handle(connection)
+        }
+        listener.start(queue: .global(qos: .userInitiated))
+
+        // 从监听端口读取实际分配的端口号
+        guard let p = listener.port?.rawValue else {
+            throw NSError(domain: "LocalHTTPServer", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "无法获取监听端口"])
+        }
+        port = p
+        return p
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: .global(qos: .userInitiated))
+        receive(on: connection)
+    }
+
+    private func receive(on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, _, error in
+            if let error = error {
+                connection.cancel()
+                return
+            }
+            // 只要收到请求就返回 HTML（极简实现，不解析具体路径）
+            self?.sendResponse(on: connection)
+        }
+    }
+
+    private func sendResponse(on connection: NWConnection) {
+        let header = "HTTP/1.1 200 OK\r\n" +
+                     "Content-Type: text/html; charset=utf-8\r\n" +
+                     "Content-Length: \(htmlData.count)\r\n" +
+                     "Connection: close\r\n" +
+                     "Access-Control-Allow-Origin: *\r\n\r\n"
+        var response = Data(header.utf8)
+        response.append(htmlData)
+        connection.send(content: response, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
+    deinit {
+        listener?.cancel()
     }
 }
 
