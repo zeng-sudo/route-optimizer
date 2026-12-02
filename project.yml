@@ -1,0 +1,34 @@
+name: RouteOptimizer
+options:
+  bundleIdPrefix: com.routeoptimizer
+  deploymentTarget:
+    iOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+    GENERATE_INFOPLIST_FILE: NO
+targets:
+  RouteOptimizer:
+    type: application
+    platform: iOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: RouteOptimizer
+        excludes:
+          - "Info.plist"
+    info:
+      path: RouteOptimizer/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.routeoptimizer.app
+        PRODUCT_NAME: RouteOptimizer
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    scheme:
+      testTargets: []
+      gatherCoverageData: false

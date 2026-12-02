@@ -1,0 +1,28 @@
+name: Build TrollStore IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build IPA (TrollStore)
+        uses: Zeu1s/trollstore-ipa@v1
+        with:
+          project: RouteOptimizer.xcodeproj
+          scheme: RouteOptimizer
+          version: 1.0.0
+          build-number: 1
+          ipa-name: RouteOptimizer-trollstore.ipa
+          artifact-name: routeoptimizer-ipa
