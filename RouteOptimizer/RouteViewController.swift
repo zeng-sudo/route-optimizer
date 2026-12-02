@@ -284,25 +284,45 @@ final class LocalHTTPServer {
     }
 
     func start() throws -> UInt16 {
-        let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
+        // 用固定端口 18080，避免随机端口读取的时序问题；若被占用再尝试 18081
+        let candidatePorts: [UInt16] = [18080, 18081, 18082]
+        for p in candidatePorts {
+            let params = NWParameters.tcp
+            params.allowLocalEndpointReuse = true
+            let listener: NWListener
+            do {
+                listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: p)!)
+            } catch {
+                continue
+            }
+            self.listener = listener
 
-        let listener = try NWListener(using: params)
-        self.listener = listener
-
-        // 监听 127.0.0.1 的随机端口（0 表示系统自动分配）
-        listener.newConnectionHandler = { [weak self] connection in
-            self?.handle(connection)
+            let semaphore = DispatchSemaphore(value: 0)
+            var readyError: Error?
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.port = p
+                    semaphore.signal()
+                case .failed(let e):
+                    readyError = e
+                    semaphore.signal()
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handle(connection)
+            }
+            listener.start(queue: .global(qos: .userInitiated))
+            _ = semaphore.wait(timeout: .now() + 3)
+            if readyError == nil && port == p {
+                return p
+            }
+            listener.cancel()
         }
-        listener.start(queue: .global(qos: .userInitiated))
-
-        // 从监听端口读取实际分配的端口号
-        guard let p = listener.port?.rawValue else {
-            throw NSError(domain: "LocalHTTPServer", code: -1,
-                          userInfo: [NSLocalizedDescriptionKey: "无法获取监听端口"])
-        }
-        port = p
-        return p
+        throw NSError(domain: "LocalHTTPServer", code: -1,
+                      userInfo: [NSLocalizedDescriptionKey: "本地 HTTP 服务器未能绑定端口"])
     }
 
     private func handle(_ connection: NWConnection) {
