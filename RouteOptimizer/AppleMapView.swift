@@ -69,7 +69,9 @@ struct AppleMapView: UIViewRepresentable {
             lineStyle.removeAll()
             pinStyle.removeAll()
 
-            for r in routes {
+            // 未选中的先加，选中的最后加（压在最上面）
+            let ordered = routes.sorted { ($0.id == selectedId ? 1 : 0) < ($1.id == selectedId ? 1 : 0) }
+            for r in ordered {
                 guard r.points.count >= 2 else { continue }
                 var coords = r.points.map { CLLocationCoordinate2D(latitude: $0.count > 1 ? $0[1] : 0, longitude: $0[0]) }
                 let line = MKPolyline(coordinates: &coords, count: coords.count)
@@ -127,7 +129,6 @@ struct AppleMapView: UIViewRepresentable {
                 r.lineWidth = s.selected ? 7 : 4
                 r.lineCap = .round
                 r.lineJoin = .round
-                r.zIndex = s.selected ? 50 : 10
             }
             return r
         }
