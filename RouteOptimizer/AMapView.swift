@@ -11,7 +11,7 @@ struct AMapView: UIViewRepresentable {
     func makeUIView(context: Context) -> MAMapView {
         let mapView = MAMapView(frame: .zero)
         mapView.zoomLevel = 9
-        mapView.isShowsUserLocation = true
+        mapView.showsUserLocation = true
         mapView.userTrackingMode = .none
         mapView.setCenter(CLLocationCoordinate2D(latitude: 34.5, longitude: 113.5), animated: false)
         mapView.delegate = context.coordinator

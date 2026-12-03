@@ -15,8 +15,9 @@ struct AMapConfig {
         AMapServices.shared().apiKey = apiKey
         AMapServices.shared().enableHTTPS = true
 
-        // 2. 隐私合规接口（地图 SDK 8.1.0 起必须，否则地图功能不可用）
-        AMapServices.shared().updatePrivacyShow(.didShow, privacyInfo: nil)
-        AMapServices.shared().updatePrivacyAgree(.didAgree, privacyInfo: nil)
+        // 2. 隐私合规接口（地图 SDK 8.1.0 起必须，且必须在 MAMapView 实例化之前调用）
+        //    注意：这是 MAMapView 的「类方法」（class method），不是 AMapServices 的方法。
+        MAMapView.updatePrivacyShow(AMapPrivacyShowStatus.didShow, privacyInfo: AMapPrivacyInfoStatus.didContain)
+        MAMapView.updatePrivacyAgree(AMapPrivacyAgreeStatus.didAgree)
     }
 }

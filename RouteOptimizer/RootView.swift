@@ -121,7 +121,7 @@ struct RootView: View {
 
     private var descriptionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("说出你想走的路").font(.subheadline).bold()
+            Text("说出你想走的路").font(.subheadline.weight(.bold))
             TextEditor(text: $vm.description)
                 .frame(height: 70)
                 .padding(6)
@@ -159,7 +159,7 @@ struct RootView: View {
                         Image(systemName: "sparkles")
                         Text(vm.isPlanning ? "规划中…" : "AI 智能规划")
                     }
-                    .font(.subheadline).bold()
+                    .font(.subheadline.weight(.bold))
                     .padding(.vertical, 10)
                     .padding(.horizontal, 14)
                     .background(Color.purple)
@@ -186,7 +186,7 @@ struct RootView: View {
 
     private var placeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("起终点").font(.subheadline).bold()
+            Text("起终点").font(.subheadline.weight(.bold))
             HStack {
                 Circle().fill(Color.green).frame(width: 8, height: 8)
                 TextField("起点（厂区、乡镇或地址）", text: $vm.originText)
@@ -209,7 +209,7 @@ struct RootView: View {
 
     private var policySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("路线策略").font(.subheadline).bold()
+            Text("路线策略").font(.subheadline.weight(.bold))
             Text("多选，AI 智能规划会参考所选策略").font(.caption).foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -236,7 +236,7 @@ struct RootView: View {
     private var roadShareSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("道路占比").font(.subheadline).bold()
+                Text("道路占比").font(.subheadline.weight(.bold))
                 Spacer()
                 Text("AI 规划结果").font(.caption).foregroundColor(.secondary)
             }
@@ -272,11 +272,11 @@ struct RootView: View {
 
     private var resultSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("路线方案").font(.subheadline).bold()
+            Text("路线方案").font(.subheadline.weight(.bold))
             ForEach(vm.candidates) { c in
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(c.label).font(.subheadline).bold()
+                        Text(c.label).font(.subheadline.weight(.bold))
                         Text("\(c.distanceKm, specifier: "%.1f") km · \(c.durationMin) 分钟 · ¥\(c.tolls, specifier: "%.0f")")
                             .font(.caption).foregroundColor(.secondary)
                     }

@@ -24,6 +24,7 @@ struct RoutePolicy: Identifiable, Equatable {
 
 /// 道路占比：AI 规划后的**结果**展示（不再是输入偏好）
 struct RoadShare: Identifiable {
+    var id: String { key }
     let key: String
     let label: String
     let colorHex: String
