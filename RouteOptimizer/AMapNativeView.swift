@@ -104,6 +104,7 @@ struct AMapNativeView: UIViewRepresentable {
         private var startName = "起点"
         private var endName = "终点"
         private var drawPoints: [PlacePoint] = []
+        private var drawGaps: [[PlacePoint]] = []
         private var contentSig = ""
         private var selectedId: String?
         private var fitToken = -1
@@ -136,6 +137,7 @@ struct AMapNativeView: UIViewRepresentable {
             self.startName = startName
             self.endName = endName
             self.drawPoints = drawPoints
+            self.drawGaps = drawGaps
 
             let content = routes.map { "\($0.id)#\($0.points.count)" }.joined(separator: ",")
                 + "|\(startName)#\(endName)#\(waypoints.count)"
@@ -209,7 +211,7 @@ struct AMapNativeView: UIViewRepresentable {
         private func addLine(_ pts: [[Double]], style: LineStyle) {
             guard let map = map, pts.count >= 2 else { return }
             var coords = pts.map { CLLocationCoordinate2D(latitude: $0.count > 1 ? $0[1] : 0, longitude: $0[0]) }
-            let line = MAPolyline(coordinates: &coords, count: UInt(coords.count))
+            guard let line = MAPolyline(coordinates: &coords, count: UInt(coords.count)) else { return }
             lines.append(line)
             lineStyle[ObjectIdentifier(line)] = style
             map.addLine(line)
@@ -270,8 +272,8 @@ struct AMapNativeView: UIViewRepresentable {
         // MARK: MAMapViewDelegate
 
         func mapView(_ mapView: MAMapView!, rendererFor overlay: MAOverlay!) -> MAOverlayRenderer! {
-            guard let line = overlay as? MAPolyline else { return nil }
-            let r = MAPolylineRenderer(polyline: line)
+            guard let line = overlay as? MAPolyline,
+                  let r = MAPolylineRenderer(polyline: line) else { return nil }
             if let s = lineStyle[ObjectIdentifier(line)] {
                 r.strokeColor = s.color
                 r.lineWidth = s.width
@@ -282,8 +284,10 @@ struct AMapNativeView: UIViewRepresentable {
         func mapView(_ mapView: MAMapView!, viewFor annotation: MAAnnotation!) -> MAAnnotationView! {
             guard let point = annotation as? MAPointAnnotation, let img = pinImage[ObjectIdentifier(point)] else { return nil }
             let id = "RoutePin"
-            let v = (mapView.dequeueReusableAnnotationView(withIdentifier: id) as? MAAnnotationView)
+            // SDK 这两个方法在 Swift 里都是可失败构造 / 可选返回，统一解包
+            let v = mapView.dequeueReusableAnnotationView(withIdentifier: id)
                 ?? MAAnnotationView(annotation: annotation, reuseIdentifier: id)
+            guard let v = v else { return nil }
             v.annotation = annotation
             v.image = img
             v.canShowCallout = true
