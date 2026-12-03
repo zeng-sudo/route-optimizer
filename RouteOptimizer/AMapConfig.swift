@@ -1,23 +1,15 @@
 import Foundation
-import AMapFoundationKit
-import MAMapKit
 
-/// 高德 iOS SDK 全局配置。
-/// 注意：iOS 平台的 Key 与网页版 JS Key 不同，需在高德开放平台单独申请「iOS平台」Key，
-/// 申请时填写的 Bundle ID 必须与本工程一致：com.routeoptimizer.app
-/// 申请地址：https://lbs.amap.com/ → 控制台 → 应用管理 → 创建应用 → 添加 Key（选 iOS 平台）
-struct AMapConfig {
-    /// 高德 iOS 平台 Key（待申请后填入）
-    static let apiKey = "YOUR_AMAP_IOS_KEY"
-
-    static func configure() {
-        // 1. 设置 apiKey（iOS 平台通过 Bundle ID 绑定，无需 securityJsCode）
-        AMapServices.shared().apiKey = apiKey
-        AMapServices.shared().enableHTTPS = true
-
-        // 2. 隐私合规接口（地图 SDK 8.1.0 起必须，且必须在 MAMapView 实例化之前调用）
-        //    注意：这是 MAMapView 的「类方法」（class method），不是 AMapServices 的方法。
-        MAMapView.updatePrivacyShow(AMapPrivacyShowStatus.didShow, privacyInfo: AMapPrivacyInfoStatus.didContain)
-        MAMapView.updatePrivacyAgree(AMapPrivacyAgreeStatus.didAgree)
-    }
+/// 高德开放平台配置（Web端 JS API Key + 安全密钥）。
+///
+/// 背景：iOS 原生 SDK 的 Key 需要「iOS平台」类型且与 Bundle ID 绑定，JS Key 不能用于原生 SDK。
+/// 本工程的接入方式：
+///  1. 算路 / 地点搜索 / 地理编码：原生直接请求 restapi.amap.com，带 JS API 的标识参数
+///     `platform=JS&s=rsv3&jscode=<安全密钥>`（与网页版 JS API 内部实际发出的请求一致，实测可用）。
+///  2. 底图：WKWebView 加载高德 JS API 2.0（map.html），失败自动切换苹果地图（MapKit）兜底。
+enum AMapConfig {
+    /// 高德 Web端(JS API) Key
+    static let jsKey = "432184fb920b7955e175213f5e919b3e"
+    /// 高德安全密钥 securityJsCode
+    static let securityJsCode = "5c0ad44ed31e86c347cd6b468c27bf8e"
 }
