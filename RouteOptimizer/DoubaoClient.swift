@@ -90,20 +90,32 @@ struct DoubaoClient {
       "interpretation": "不超过70字中文复述理解"
     }
     重要规则：
-    - roadPreferences 是四类百分比，四个数之和必须等于100，且都是5的倍数：highway(高速)、national(国道)、provincial(省道)、county(县乡道路，含县道/乡镇/厂区/城市/其他)。
+    - roadPreferences 是四类**道路占比结果**（AI 规划后预测的构成），四个数之和必须等于100，且都是5的倍数：highway(高速)、national(国道)、provincial(省道)、county(县乡道路，含县道/乡镇/厂区/城市/其他)。
     - 默认值：highway=5, national=30, provincial=30, county=35。
+    - **必须参考用户勾选的路线策略**：用户勾选「高速优先」则 highway 占比应明显偏高；勾选「不走高速」则 highway=0；勾选「少走高速、避免拥堵」则 highway 偏低且说明考虑了拥堵；勾选「避免拥堵」侧重避开拥堵路段。
     - "不走高速/别上高速"：avoidHighway=true，highway=0，把份额分给其他三类。
-    - "走高速/赶时间/高速优先/时间优先"：avoidHighway=false，highway可提高；时间优先时 policies 含 0（速度最快），高速优先含 19。
+    - "走高速/赶时间/高速优先"：avoidHighway=false，highway可提高，policies 含 19（高速优先）。
     - "国道/省道"相应调高；"乡镇/村道/厂区/县道/小路/风景"调高 county。
     - "省钱/少收费"policies含16；"避开拥堵"policies含12。
+    - 路线策略合并规则：时间优先与高速优先已合并为「高速优先」(19)；「少走高速、避免拥堵」(16) 表示少走高速且避免拥堵。
+    - policies 只能从 [10(高德默认), 19(高速优先), 13(不走高速), 16(少走高速、避免拥堵), 12(避免拥堵)] 中选择，1-4个。
     - mixedPlan 是关键：当用户描述包含"先…再…后…"、"上高速/下高速"、"到X之后走Y"等分段意图时，务必提取。每个分段点用 place 记录地名，policy 表示该点之后那一段的策略（高速段用19，普通段用13，默认用10），note 用简短中文标注。
     - 例："先走国道到巩义再上高速"→ mixedPlan=[{"place":"巩义","policy":19,"note":"上高速"}]。
     - 没有明确分段意图时 mixedPlan 返回空数组 []。
     - 地名原样提取，不要补充用户没说的地点。
     """
 
-    static func parse(text: String, currentOrigin: String, currentDestination: String) async throws -> [String: Any] {
-        let user = "用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n（如果用户描述里没有明确起点/终点，origin/destination 返回空字符串，表示沿用当前值。）"
+    static func parse(text: String, currentOrigin: String, currentDestination: String,
+                      policies: [Int] = []) async throws -> [String: Any] {
+        let policyNames: [Int: String] = [
+            10: "高德默认", 19: "高速优先", 13: "不走高速",
+            16: "少走高速、避免拥堵", 12: "避免拥堵"
+        ]
+        let policyDesc = policies.isEmpty
+            ? "（未勾选策略，按默认处理）"
+            : "（用户已勾选策略：" + policies.map { policyNames[$0] ?? "\($0)" }.joined(separator: "、") + "）"
+
+        let user = "用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n用户勾选的路线策略：\(policyDesc)\n（重要：AI 规划必须参考用户已勾选的路线策略，将其体现到 roadPreferences 的 highway 占比和 policies 输出中。如果用户描述里没有明确起点/终点，origin/destination 返回空字符串，表示沿用当前值。）"
 
         // 与 server.js 一致：预算逐级加大重试 2 次
         let budgets = [2000, 4000]
@@ -162,12 +174,12 @@ struct DoubaoClient {
         }
         if (r["avoidHighway"] as? Bool) == true { prefs["highway"] = 0 }
 
-        let validPolicies = [0, 10, 12, 13, 16, 19]
+        let validPolicies = [10, 12, 13, 16, 19]
         var policies: [Int] = (r["policies"] as? [Any] ?? [])
             .compactMap { ($0 as? NSNumber)?.intValue }
             .filter { validPolicies.contains($0) }
         policies = Array(Set(policies)).prefix(4).map { $0 }
-        if policies.isEmpty { policies = ((r["avoidHighway"] as? Bool) == true) ? [13, 16] : [10, 13] }
+        if policies.isEmpty { policies = ((r["avoidHighway"] as? Bool) == true) ? [13, 16] : [10, 19] }
 
         let waypoints = (r["waypoints"] as? [Any] ?? [])
             .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
