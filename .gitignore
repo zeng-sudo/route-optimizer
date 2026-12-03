@@ -1,6 +1,8 @@
 .DS_Store
 *.xcodeproj
 *.xcworkspace
+Pods/
+Podfile.lock
 DerivedData/
 build/
 *.ipa
