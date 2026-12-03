@@ -1,6 +1,5 @@
 import Foundation
 import SwiftUI
-import Combine
 import CoreLocation
 
 /// 主视图模型：持有界面状态，处理 AI 智能规划、算路、手绘路线、发送高德、语音等逻辑。
@@ -67,30 +66,12 @@ final class RouteViewModel: ObservableObject {
 
     // MARK: - 子控制器
 
-    let speechController = SpeechController()
-
-    private var cancellables = Set<AnyCancellable>()
     private var resolvedOriginKey = ""
     private var resolvedDestinationKey = ""
     private var resolvedWaypointKeys: [String] = []
 
-    init() {
-        // 嵌套的 ObservableObject 不会自动传递给 SwiftUI，这里手动转发，语音按钮状态才能实时刷新
-        speechController.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
-            .store(in: &cancellables)
-        speechController.onResult = { [weak self] text in self?.description = text }
-        speechController.onStatus = { [weak self] msg in self?.statusMessage = msg }
-    }
-
     var selectedRoute: CandidateRoute? {
         candidates.first(where: { $0.id == selectedId }) ?? candidates.first
-    }
-
-    // MARK: - 语音
-
-    func toggleSpeech() {
-        speechController.toggle()
     }
 
     // MARK: - AI 智能规划（唯一入口：解析 → 回填 → 自动算路 → AI 择优）
@@ -193,6 +174,14 @@ final class RouteViewModel: ObservableObject {
         // 2. 多策略并行算路（单个策略失败不阻塞其它策略）
         var policyIds = policies.filter { $0.isOn }.map { $0.id }
         if policyIds.isEmpty { policyIds = [10] }
+
+        // 根据勾选策略自动推导「是否避高速」：勾了「不走高速」且没勾「高速优先」，就按避高速处理，
+        // 这样即便不经过 AI 解析（直接点「开始算路」），AI 择优也会严格执行避高速约束。
+        let selectedSet = Set(policyIds)
+        if selectedSet.contains(13) && !selectedSet.contains(19) {
+            avoidHighway = true
+        }
+
         statusMessage = "正在按 \(policyIds.count) 种策略算路…"
         let results = try await withThrowingTaskGroup(of: (Int, [AMapPath], String?).self) { group in
             for p in policyIds {
@@ -317,8 +306,18 @@ final class RouteViewModel: ObservableObject {
         defer { isRecommending = false }
         statusMessage = "算路完成，AI 正在择优…"
 
+        // 用户坚决不走高速时，先把含高速的候选直接剔除，AI 只能在「全程无高速」的路线里选，
+        // 从根上避免「勾了不走高速却仍推荐高速」。只有当确实没有任何无高速路线时才放开全部候选。
+        let eligible: [CandidateRoute]
+        if avoidHighway {
+            let noHighway = cands.filter { ($0.shares["highway"] ?? 0) <= 0 }
+            eligible = noHighway.isEmpty ? cands : noHighway
+        } else {
+            eligible = cands
+        }
+
         let prefs = RoadShare.categories.map { "\($0.label)\($0.percent)%" }
-        let candidateDicts: [[String: Any]] = cands.prefix(6).map { c in
+        let candidateDicts: [[String: Any]] = eligible.prefix(6).map { c in
             [
                 "id": c.id,
                 "label": c.label,
@@ -344,14 +343,15 @@ final class RouteViewModel: ObservableObject {
         ]
         guard let parsed = try? await DoubaoClient.recommend(payload: payload),
               let r = parsed["result"] as? [String: Any] else {
-            cands[0].isAIChoice = true
+            // AI 失败时兜底：避高速约束下首选无高速路线，否则第一条
+            (eligible.first(where: { ($0.shares["highway"] ?? 0) <= 0 }) ?? eligible[0]).isAIChoice = true
             return
         }
         let rid = r["routeId"] as? String ?? ""
-        let idx = cands.firstIndex(where: { $0.id == rid }) ?? 0
-        cands[idx].isAIChoice = true
-        cands[idx].aiReason = r["reason"] as? String ?? ""
-        aiPlan?.recommendation = cands[idx].aiReason
+        let chosen = eligible.first(where: { $0.id == rid }) ?? eligible[0]
+        chosen.isAIChoice = true
+        chosen.aiReason = r["reason"] as? String ?? ""
+        aiPlan?.recommendation = chosen.aiReason
         aiPlan?.tips = r["tips"] as? [String] ?? []
         aiPlan?.caveats = r["caveats"] as? [String] ?? []
     }
@@ -581,14 +581,11 @@ final class RouteViewModel: ObservableObject {
 
     // MARK: - 地图
 
-    func toggleMapMode() {
-        if mapMode == .amap {
-            mapMode = .apple
-            flashNote("已切换为苹果地图（再点可切回高德地图）")
-        } else {
-            mapMode = .amap
-            flashNote("已切换为高德地图")
-        }
+    /// 高德原生地图加载失败（多为 iOS Key 的 Bundle ID 没配好导致鉴权失败）时自动降级到苹果地图。
+    func mapFailed() {
+        guard mapMode == .amap else { return }
+        mapMode = .apple
+        flashNote("高德地图加载失败，已自动切换为苹果地图（通常是 iOS Key 的 Bundle ID 没配成 com.routeoptimizer.app）")
     }
 
     /// 地图提示，几秒后自动消失

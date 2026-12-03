@@ -4,6 +4,10 @@ import SwiftUI
 struct RootView: View {
 
     @StateObject private var vm = RouteViewModel()
+    /// 主题：light / dark（持久化）
+    @AppStorage("appTheme") private var theme = "light"
+
+    private var isDark: Bool { theme == "dark" }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -44,6 +48,7 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: vm.isPanelVisible)
         .animation(.easeInOut(duration: 0.25), value: vm.drawMode)
+        .preferredColorScheme(isDark ? .dark : .light)
     }
 
     // MARK: - 顶部栏
@@ -67,18 +72,19 @@ struct RootView: View {
                 .foregroundColor(vm.drawMode ? .white : .primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(vm.drawMode ? Color(hex: "#111827") : Color.white.opacity(0.92))
+                .background(vm.drawMode ? Color(hex: "#111827") : Color(.systemBackground).opacity(0.92))
                 .clipShape(Capsule())
                 .shadow(radius: 2)
             }
-            Button { vm.toggleMapMode() } label: {
-                Text(vm.mapMode == .amap ? "地图 · 高德" : "地图 · 苹果")
-                    .font(.caption.weight(.semibold))
+            Button {
+                theme = isDark ? "light" : "dark"
+            } label: {
+                Image(systemName: isDark ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(Color.white.opacity(0.92))
-                    .clipShape(Capsule())
+                    .frame(width: 34, height: 34)
+                    .background(Color(.systemBackground).opacity(0.92))
+                    .clipShape(Circle())
                     .shadow(radius: 2)
             }
             if !vm.drawMode {
@@ -89,7 +95,7 @@ struct RootView: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.primary)
                         .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.92))
+                        .background(Color(.systemBackground).opacity(0.92))
                         .clipShape(Circle())
                         .shadow(radius: 2)
                 }
@@ -115,7 +121,7 @@ struct RootView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.white.opacity(0.94))
+        .background(Color(.systemBackground).opacity(0.94))
         .cornerRadius(10)
         .shadow(radius: 3)
         .padding(.horizontal, 12)
@@ -336,20 +342,6 @@ struct RootView: View {
                 )
 
             HStack(spacing: 10) {
-                // 语音按钮
-                Button(action: vm.toggleSpeech) {
-                    HStack(spacing: 6) {
-                        Image(systemName: vm.speechController.isListening ? "waveform" : "mic.fill")
-                        Text(vm.speechController.isListening ? "结束" : "语音输入")
-                    }
-                    .font(.subheadline)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 14)
-                    .background(vm.speechController.isListening ? Color.red : Color.gray.opacity(0.15))
-                    .foregroundColor(vm.speechController.isListening ? .white : .primary)
-                    .cornerRadius(10)
-                }
-
                 // AI 智能规划
                 Button(action: vm.smartPlan) {
                     HStack(spacing: 6) {

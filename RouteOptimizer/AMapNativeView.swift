@@ -54,7 +54,8 @@ struct AMapNativeView: UIViewRepresentable {
         let model = vm
         return Coordinator(
             onTapRoute: { [weak model] id in model?.select(id) },
-            onTapMap: { [weak model] coord in model?.addDrawPoint(coord) }
+            onTapMap: { [weak model] coord in model?.addDrawPoint(coord) },
+            onMapFailure: { [weak model] in model?.mapFailed() }
         )
     }
 
@@ -97,6 +98,7 @@ struct AMapNativeView: UIViewRepresentable {
 
         let onTapRoute: (String) -> Void
         let onTapMap: (CLLocationCoordinate2D) -> Void
+        let onMapFailure: () -> Void
 
         private weak var map: MAMapView?
         private var routes: [CandidateRoute] = []
@@ -120,9 +122,11 @@ struct AMapNativeView: UIViewRepresentable {
             let width: CGFloat
         }
 
-        init(onTapRoute: @escaping (String) -> Void, onTapMap: @escaping (CLLocationCoordinate2D) -> Void) {
+        init(onTapRoute: @escaping (String) -> Void, onTapMap: @escaping (CLLocationCoordinate2D) -> Void,
+             onMapFailure: @escaping () -> Void) {
             self.onTapRoute = onTapRoute
             self.onTapMap = onTapMap
+            self.onMapFailure = onMapFailure
         }
 
         func attach(_ map: MAMapView) { self.map = map }
@@ -270,6 +274,12 @@ struct AMapNativeView: UIViewRepresentable {
         }
 
         // MARK: MAMapViewDelegate
+
+        func mapViewDidFailLoadingMap(_ mapView: MAMapView!, withError error: Error!) {
+            // 高德原生地图加载失败（最常见是 iOS Key 的 Bundle ID 没配好导致鉴权失败），
+            // 自动切到苹果地图兜底，避免「要点一下才显示地图」的空白体验。
+            onMapFailure()
+        }
 
         func mapView(_ mapView: MAMapView!, rendererFor overlay: MAOverlay!) -> MAOverlayRenderer! {
             guard let line = overlay as? MAPolyline,

@@ -23,8 +23,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 路线选优
-        CFBundleShortVersionString: 1.2.0
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: 1.3.0
+        CFBundleVersion: "4"
         LSApplicationQueriesSchemes:
           - iosamap
           - amapuri
@@ -33,16 +33,14 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocationWhenInUseUsageDescription: 用于定位当前出发位置并规划路线
-        NSSpeechRecognitionUsageDescription: 用于将你的语音转成文字，填入路线描述
-        NSMicrophoneUsageDescription: 用于采集你的语音进行路线描述输入
         ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.routeoptimizer.app
         PRODUCT_NAME: RouteOptimizer
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 1.2.0
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: 1.3.0
+        CURRENT_PROJECT_VERSION: "4"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     scheme:

@@ -194,8 +194,8 @@ struct AIPlanResult {
 // MARK: - 地图模式
 
 enum MapMode {
-    case amap    // 高德原生 SDK（iOS Key）
-    case apple   // 苹果地图（MapKit 兜底：顶部按钮手动切换）
+    case amap    // 高德原生 SDK（iOS Key，默认）
+    case apple   // 苹果地图（MapKit 兜底：高德地图加载失败时自动降级）
 }
 
 // MARK: - 颜色转换
