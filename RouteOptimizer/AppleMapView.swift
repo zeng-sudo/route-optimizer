@@ -28,12 +28,18 @@ struct AppleMapView: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let c = context.coordinator
-        let sig = routes.map { "\($0.id)#\($0.points.count)#\($0.id == selectedId ? 1 : 0)" }.joined(separator: ",")
-        if sig != c.signature {
-            c.signature = sig
+        let sig = routes.map { "\($0.id)#\($0.points.count)" }.joined(separator: ",")
+        if sig != c.routeSig {
+            // 路线集合变化：整体重绘 + 适配视野
+            c.routeSig = sig
+            c.selectedId = selectedId
             c.routes = routes
             c.render(map, routes: routes, selectedId: selectedId)
             c.fitToken = fitToken
+        } else if selectedId != c.selectedId {
+            // 仅选中项变化：只切换高亮和层级，不缩放
+            c.selectedId = selectedId
+            c.restyle(map, selectedId: selectedId)
         } else if fitToken != c.fitToken {
             c.fitToken = fitToken
             c.fit(map, routes: routes)
@@ -49,10 +55,13 @@ struct AppleMapView: UIViewRepresentable {
         let startName: String
         let endName: String
         var routes: [CandidateRoute] = []
-        var signature = ""
+        var routeSig = ""
+        var selectedId: String?
         var fitToken = -1
 
         private var lineStyle: [ObjectIdentifier: (id: String, selected: Bool, color: UIColor)] = [:]
+        /// 持有折线对象（移除后仍需保留，以便重新按层级添加）
+        private var lineObjects: [ObjectIdentifier: MKPolyline] = [:]
         private var pinStyle: [ObjectIdentifier: (glyph: String, color: UIColor)] = [:]
 
         init(onTap: @escaping (String) -> Void, startName: String, endName: String) {
@@ -67,17 +76,18 @@ struct AppleMapView: UIViewRepresentable {
             if !map.annotations.isEmpty { map.removeAnnotations(map.annotations) }
             if !map.overlays.isEmpty { map.removeOverlays(map.overlays) }
             lineStyle.removeAll()
+            lineObjects.removeAll()
             pinStyle.removeAll()
 
-            // 未选中的先加，选中的最后加（压在最上面）
-            let ordered = routes.sorted { ($0.id == selectedId ? 1 : 0) < ($1.id == selectedId ? 1 : 0) }
-            for r in ordered {
+            for r in routes {
                 guard r.points.count >= 2 else { continue }
                 var coords = r.points.map { CLLocationCoordinate2D(latitude: $0.count > 1 ? $0[1] : 0, longitude: $0[0]) }
                 let line = MKPolyline(coordinates: &coords, count: coords.count)
-                lineStyle[ObjectIdentifier(line)] = (r.id, r.id == selectedId, Self.color(r.policy))
-                map.addOverlay(line, level: .aboveRoads)
+                let key = ObjectIdentifier(line)
+                lineStyle[key] = (r.id, r.id == selectedId, Self.color(r.policy))
+                lineObjects[key] = line
             }
+            addLines(map)
 
             guard let first = routes.first(where: { $0.points.count >= 2 }),
                   let s = first.points.first, let e = first.points.last else { return }
@@ -85,6 +95,24 @@ struct AppleMapView: UIViewRepresentable {
             addPin(map, lng: e[0], lat: e[1], title: endName, glyph: "终", color: Self.color(19))
 
             fit(map, routes: routes)
+        }
+
+        /// 按选中状态把折线加到地图上（选中的最后加，压在最上面）
+        private func addLines(_ map: MKMapView) {
+            let ordered = lineStyle.sorted { ($0.value.selected ? 1 : 0) < ($1.value.selected ? 1 : 0) }
+            for (key, _) in ordered {
+                guard let line = lineObjects[key] else { continue }
+                map.addOverlay(line, level: .aboveRoads)
+            }
+        }
+
+        /// 仅切换高亮：更新样式表并重新按层级添加（不缩放）
+        func restyle(_ map: MKMapView, selectedId: String?) {
+            for (key, s) in lineStyle {
+                lineStyle[key] = (s.id, s.id == selectedId, s.color)
+            }
+            if !map.overlays.isEmpty { map.removeOverlays(map.overlays) }
+            addLines(map)
         }
 
         private func addPin(_ map: MKMapView, lng: Double, lat: Double, title: String, glyph: String, color: UIColor) {

@@ -109,6 +109,11 @@ final class MapBridge: ObservableObject {
         run("window.RouteMap&&window.RouteMap.fit();")
     }
 
+    /// 只切换高亮（不重绘、不缩放）
+    func select(_ id: String) {
+        run("window.RouteMap&&window.RouteMap.select(\"\(id)\");")
+    }
+
     func clear() {
         lastPayload = nil
         run("window.RouteMap&&window.RouteMap.clear();")
@@ -188,10 +193,9 @@ struct AMapWebView: UIViewRepresentable {
 struct MapContainerView: View {
     @ObservedObject var vm: RouteViewModel
 
-    /// 路线集合或选中项变化时触发重绘
-    private var signature: String {
+    /// 路线集合变化（新增/重新算路）→ 整体重绘并适配视野
+    private var routeSignature: String {
         vm.candidates.map { "\($0.id)#\($0.points.count)" }.joined(separator: ",")
-            + "|" + (vm.selectedId ?? "")
             + "|" + String(vm.resolvedWaypoints.count)
     }
 
@@ -211,7 +215,11 @@ struct MapContainerView: View {
             }
         }
         .onAppear { redraw() }
-        .onChange(of: signature) { _ in redraw() }
+        .onChange(of: routeSignature) { _ in redraw() }
+        // 仅选中项变化 → 只切换高亮，不重新缩放地图
+        .onChange(of: vm.selectedId) { id in
+            if vm.mapMode == .amap { vm.mapBridge.select(id ?? "") }
+        }
         .onChange(of: vm.fitToken) { _ in vm.mapBridge.fit() }
     }
 

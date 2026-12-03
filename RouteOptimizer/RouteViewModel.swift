@@ -377,10 +377,18 @@ final class RouteViewModel: ObservableObject {
     func toggleMapMode() {
         if mapMode == .amap {
             mapMode = .apple
-            mapNote = "已切换为苹果地图（再点可切回高德）"
+            flashNote("已切换为苹果地图（再点可切回高德）")
         } else {
             mapMode = .amap
             mapNote = "高德地图加载中…"
+        }
+    }
+
+    /// 地图提示，几秒后自动消失
+    private func flashNote(_ text: String, after: TimeInterval = 8) {
+        mapNote = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
+            if self?.mapNote == text { self?.mapNote = "" }
         }
     }
 
@@ -393,7 +401,7 @@ final class RouteViewModel: ObservableObject {
         case .failed(let reason):
             if mapMode == .amap {
                 mapMode = .apple
-                mapNote = "高德地图未能加载（\(reason)），已切换为苹果地图"
+                flashNote("高德地图未能加载（\(reason)），已切换为苹果地图", after: 10)
             }
         }
     }
