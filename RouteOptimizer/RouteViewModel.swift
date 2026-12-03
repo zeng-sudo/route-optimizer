@@ -344,14 +344,16 @@ final class RouteViewModel: ObservableObject {
         guard let parsed = try? await DoubaoClient.recommend(payload: payload),
               let r = parsed["result"] as? [String: Any] else {
             // AI 失败时兜底：避高速约束下首选无高速路线，否则第一条
-            (eligible.first(where: { ($0.shares["highway"] ?? 0) <= 0 }) ?? eligible[0]).isAIChoice = true
+            let fallback = eligible.first(where: { ($0.shares["highway"] ?? 0) <= 0 }) ?? eligible[0]
+            if let i = cands.firstIndex(where: { $0.id == fallback.id }) { cands[i].isAIChoice = true }
             return
         }
         let rid = r["routeId"] as? String ?? ""
-        let chosen = eligible.first(where: { $0.id == rid }) ?? eligible[0]
-        chosen.isAIChoice = true
-        chosen.aiReason = r["reason"] as? String ?? ""
-        aiPlan?.recommendation = chosen.aiReason
+        let pick = eligible.first(where: { $0.id == rid }) ?? eligible[0]
+        guard let i = cands.firstIndex(where: { $0.id == pick.id }) else { return }
+        cands[i].isAIChoice = true
+        cands[i].aiReason = r["reason"] as? String ?? ""
+        aiPlan?.recommendation = cands[i].aiReason
         aiPlan?.tips = r["tips"] as? [String] ?? []
         aiPlan?.caveats = r["caveats"] as? [String] ?? []
     }
