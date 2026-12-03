@@ -1,5 +1,7 @@
 import UIKit
 import SwiftUI
+import MAMapKit
+import AMapFoundationKit
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -10,8 +12,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        // v2：不再依赖高德 iOS 原生 SDK（无需 iOS Key）。
-        // 算路/搜索走高德 REST（JS Key + 安全密钥），底图用 WKWebView 承载高德 JS API，MapKit 兜底。
+        // v3：底图改用高德原生 SDK（iOS Key，绑定 Bundle ID），必须先于任何 MAMapView 实例化完成初始化。
+        AMapConfig.setupNativeSDK()
 
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.backgroundColor = .white

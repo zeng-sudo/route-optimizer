@@ -18,17 +18,13 @@ targets:
       - path: RouteOptimizer
         excludes:
           - "Info.plist"
-          - "map.html"
-      # 高德 JS API 地图页面，作为资源打进 App，运行时由 WKWebView 加载
-      - path: RouteOptimizer/map.html
-        buildPhase: resources
     info:
       path: RouteOptimizer/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 路线选优
-        CFBundleShortVersionString: 1.1.0
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: 1.2.0
+        CFBundleVersion: "3"
         LSApplicationQueriesSchemes:
           - iosamap
           - amapuri
@@ -36,7 +32,6 @@ targets:
           - androidamap
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-          NSAllowsArbitraryLoadsInWebContent: true
         NSLocationWhenInUseUsageDescription: 用于定位当前出发位置并规划路线
         NSSpeechRecognitionUsageDescription: 用于将你的语音转成文字，填入路线描述
         NSMicrophoneUsageDescription: 用于采集你的语音进行路线描述输入
@@ -46,8 +41,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.routeoptimizer.app
         PRODUCT_NAME: RouteOptimizer
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: 1.2.0
+        CURRENT_PROJECT_VERSION: "3"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     scheme:

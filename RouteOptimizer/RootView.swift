@@ -7,7 +7,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 1. 地图（最底层）：高德 JS API / 苹果地图兜底
+            // 1. 地图（最底层）：高德原生 SDK / 苹果地图兜底
             MapContainerView(vm: vm)
                 .ignoresSafeArea()
 
@@ -30,8 +30,11 @@ struct RootView: View {
                 Spacer()
             }
 
-            // 3. 底部：设置浮层（上拉显示/下拉隐藏）或 路线摘要条
-            if vm.isPanelVisible {
+            // 3. 底部：手绘工具条 / 设置浮层 / 路线摘要条
+            if vm.drawMode {
+                drawToolbar
+                    .transition(.move(edge: .bottom))
+            } else if vm.isPanelVisible {
                 settingsPanel
                     .transition(.move(edge: .bottom))
             } else if let c = vm.selectedRoute {
@@ -40,6 +43,7 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: vm.isPanelVisible)
+        .animation(.easeInOut(duration: 0.25), value: vm.drawMode)
     }
 
     // MARK: - 顶部栏
@@ -51,6 +55,22 @@ struct RootView: View {
                 Text("道路占比 · 路线策略 · AI 智能规划").font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
+            // 手绘路线开关
+            Button {
+                if vm.drawMode { vm.endDraw() } else { vm.beginDraw() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "scribble.variable")
+                    Text(vm.drawMode ? "手绘中" : "手绘")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundColor(vm.drawMode ? .white : .primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(vm.drawMode ? Color(hex: "#111827") : Color.white.opacity(0.92))
+                .clipShape(Capsule())
+                .shadow(radius: 2)
+            }
             Button { vm.toggleMapMode() } label: {
                 Text(vm.mapMode == .amap ? "地图 · 高德" : "地图 · 苹果")
                     .font(.caption.weight(.semibold))
@@ -61,16 +81,18 @@ struct RootView: View {
                     .clipShape(Capsule())
                     .shadow(radius: 2)
             }
-            Button {
-                withAnimation { vm.isPanelVisible.toggle() }
-            } label: {
-                Image(systemName: vm.isPanelVisible ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.primary)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.92))
-                    .clipShape(Circle())
-                    .shadow(radius: 2)
+            if !vm.drawMode {
+                Button {
+                    withAnimation { vm.isPanelVisible.toggle() }
+                } label: {
+                    Image(systemName: vm.isPanelVisible ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.92))
+                        .clipShape(Circle())
+                        .shadow(radius: 2)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -99,6 +121,85 @@ struct RootView: View {
         .padding(.horizontal, 12)
     }
 
+    // MARK: - 手绘工具条
+
+    private var drawToolbar: some View {
+        VStack(spacing: 10) {
+            Capsule()
+                .fill(Color.secondary.opacity(0.3))
+                .frame(width: 40, height: 5)
+                .padding(.top, 8)
+
+            HStack {
+                Text("手绘路线").font(.subheadline.weight(.bold))
+                Spacer()
+                Text(drawStatus)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Picker("出行方式", selection: $vm.drawTravel) {
+                ForEach(DrawTravel.allCases) { t in
+                    Text(t.rawValue).tag(t)
+                }
+            }
+            .pickerStyle(SegmentedPickerStyle())
+            .onChange(of: vm.drawTravel) { vm.setDrawTravel($0) }
+
+            Text("点击地图添加节点，相邻节点之间自动沿\(vm.drawTravel.rawValue)道路连接；可加任意多个节点，最后点「完成」")
+                .font(.caption2)
+                .foregroundColor(.secondary)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 10) {
+                Button { vm.undoDrawPoint() } label: {
+                    Label("撤销", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color(.secondarySystemBackground))
+                        .cornerRadius(10)
+                }
+                .disabled(vm.drawPoints.isEmpty)
+
+                Button { vm.clearDraw() } label: {
+                    Label("清空", systemImage: "trash")
+                        .font(.subheadline)
+                        .foregroundColor(.red)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color.red.opacity(0.1))
+                        .cornerRadius(10)
+                }
+                .disabled(vm.drawPoints.isEmpty)
+
+                Button { vm.endDraw() } label: {
+                    Text("完成")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(Color(hex: "#111827"))
+                        .cornerRadius(10)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.systemBackground))
+                .shadow(radius: 8)
+        )
+        .padding(.horizontal, 8)
+    }
+
+    private var drawStatus: String {
+        if vm.drawPending > 0 { return "匹配道路中…（\(vm.drawPending) 段）" }
+        return "已点 \(vm.drawPoints.count) 处"
+    }
+
     // MARK: - 底部路线摘要条（面板收起时显示）
 
     private func compactBar(_ c: CandidateRoute) -> some View {
@@ -109,7 +210,7 @@ struct RootView: View {
                 .padding(.top, 8)
 
             HStack(spacing: 10) {
-                Circle().fill(policyColor(c.policy)).frame(width: 10, height: 10)
+                Circle().fill(routeColor(c)).frame(width: 10, height: 10)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(c.label).font(.subheadline.weight(.bold)).lineLimit(1)
@@ -135,15 +236,22 @@ struct RootView: View {
             }
 
             HStack {
-                Button("展开选择其他路线") {
-                    withAnimation { vm.isPanelVisible = true }
+                if c.isUserDrawn {
+                    Text("手绘路线：点右上角「手绘」可继续添加节点")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                } else {
+                    Button("展开选择其他路线") {
+                        withAnimation { vm.isPanelVisible = true }
+                    }
+                    .font(.caption)
+                    .foregroundColor(.blue)
+                    Spacer()
+                    Text("共 \(vm.candidates.count) 条 · 点地图线条可切换")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
                 }
-                .font(.caption)
-                .foregroundColor(.blue)
-                Spacer()
-                Text("共 \(vm.candidates.count) 条 · 点地图线条可切换")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
             }
         }
         .padding(.horizontal, 14)
@@ -168,6 +276,7 @@ struct RootView: View {
 
                 descriptionSection
                 placeSection
+                drawEntry
                 policySection
 
                 Button(action: vm.calculate) {
@@ -319,6 +428,32 @@ struct RootView: View {
         }
     }
 
+    // MARK: - 手绘入口
+
+    private var drawEntry: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("手绘路线").font(.subheadline.weight(.bold))
+            Button(action: vm.beginDraw) {
+                HStack(spacing: 8) {
+                    Image(systemName: "scribble.variable")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(vm.drawPoints.isEmpty ? "在地图上点选节点" : "继续手绘（已有 \(vm.drawPoints.count) 个节点）")
+                            .font(.subheadline.weight(.semibold))
+                        Text("点起点、点终点……可分无数段，每段自动沿道路匹配")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                }
+                .foregroundColor(.primary)
+                .padding(12)
+                .background(Color(hex: "#111827").opacity(0.06))
+                .cornerRadius(10)
+            }
+        }
+    }
+
     // MARK: - 路线策略
 
     private var policySection: some View {
@@ -336,7 +471,7 @@ struct RootView: View {
                             .padding(.vertical, 7)
                             .padding(.horizontal, 12)
                             .frame(maxWidth: .infinity)
-                            .background(vm.policies[i].isOn ? policyColor(vm.policies[i].id) : Color(.secondarySystemBackground))
+                            .background(vm.policies[i].isOn ? Color.blue : Color(.secondarySystemBackground))
                             .foregroundColor(vm.policies[i].isOn ? .white : .primary)
                             .cornerRadius(18)
                     }
@@ -390,7 +525,7 @@ struct RootView: View {
             HStack {
                 Text("路线方案").font(.subheadline.weight(.bold))
                 Spacer()
-                Text("点卡片选中，再发送到高德").font(.caption2).foregroundColor(.secondary)
+                Text("每条路线一个颜色，点卡片选中").font(.caption2).foregroundColor(.secondary)
             }
             ForEach(vm.candidates) { c in
                 routeCard(c)
@@ -398,11 +533,15 @@ struct RootView: View {
         }
     }
 
+    private func routeColor(_ c: CandidateRoute) -> Color {
+        c.isUserDrawn ? RoutePalette.drawnColor : RoutePalette.color(c.colorIndex)
+    }
+
     private func routeCard(_ c: CandidateRoute) -> some View {
         let selected = c.id == vm.selectedId
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Circle().fill(policyColor(c.policy)).frame(width: 10, height: 10)
+                Circle().fill(routeColor(c)).frame(width: 10, height: 10)
                 Text(c.label).font(.subheadline.weight(.bold))
                 if c.isAIChoice {
                     Text("✦ AI 推荐").font(.caption).foregroundColor(.purple)
@@ -447,7 +586,7 @@ struct RootView: View {
                         .cornerRadius(8)
                 }
 
-                if vm.resolvedWaypoints.count > 1 {
+                if !c.isUserDrawn && vm.resolvedWaypoints.count > 1 {
                     Menu {
                         ForEach(0...vm.resolvedWaypoints.count, id: \.self) { i in
                             Button(i == 0
@@ -461,7 +600,7 @@ struct RootView: View {
                     }
                 } else {
                     Button { vm.sendToAMap(c) } label: {
-                        sendLabel("发送到高德导航")
+                        sendLabel(c.isUserDrawn ? "发送到高德导航（含全部节点）" : "发送到高德导航")
                     }
                 }
             }
@@ -473,7 +612,7 @@ struct RootView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(selected ? Color.blue : Color.clear, lineWidth: 1)
+                .stroke(selected ? routeColor(c) : Color.clear, lineWidth: 1.5)
         )
         .onTapGesture { vm.select(c.id) }
     }
@@ -509,34 +648,5 @@ struct RootView: View {
                 .foregroundColor(.secondary)
                 .lineLimit(1)
         }
-    }
-}
-
-// MARK: - 颜色
-
-func policyColor(_ policy: Int) -> Color {
-    switch policy {
-    case 19: return Color(hex: "#ef4444")
-    case 13: return Color(hex: "#16a34a")
-    case 16: return Color(hex: "#0ea5e9")
-    case 12: return Color(hex: "#d946ef")
-    case 0:  return Color(hex: "#f59e0b")
-    default: return Color(hex: "#2563eb")
-    }
-}
-
-extension Color {
-    init(hex: String) {
-        let s = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: s).scanHexInt64(&int)
-        let r, g, b: UInt64
-        switch s.count {
-        case 6:
-            (r, g, b) = (int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            (r, g, b) = (0, 0, 0)
-        }
-        self.init(.sRGB, red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255, opacity: 1)
     }
 }

@@ -2,9 +2,11 @@ platform :ios, '14.0'
 use_frameworks!
 inhibit_all_warnings!
 
-# v2 起不再依赖高德 iOS 原生 SDK（改用 JS Key + 高德 REST + WKWebView 承载 JS API，MapKit 兜底）。
-# 保留一个空的 Podfile 只为兼容原有编译流水线（pod install 会生成 xcworkspace）；新流水线已不再需要它。
 target 'RouteOptimizer' do
+  # 高德地图 3D SDK（含 MAMapKit，依赖 AMapFoundation）。
+  # 用途：原生底图 + 路线绘制（iOS Key，绑定 Bundle ID com.routeoptimizer.app）。
+  # 算路 / 搜索 / 地理编码不用 SDK，走 REST（JS Key + 安全密钥，见 AMapService.swift）。
+  pod 'AMap3DMap'
 end
 
 post_install do |installer|

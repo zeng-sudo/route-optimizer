@@ -10,20 +10,22 @@ enum AMapLauncher {
 
     /// 返回 true 表示已交给高德 App；false 表示走了网页版兜底
     @discardableResult
-    static func launch(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int) -> Bool {
+    /// - travel: 出行方式（手绘路线按步行 / 骑行匹配时，导航也用同样方式）
+    static func launch(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int,
+                       travel: DrawTravel = .driving) -> Bool {
         let app = UIApplication.shared
 
         if let probe = URL(string: "iosamap://"), app.canOpenURL(probe),
-           let url = nativeURL(scheme: "iosamap://path", origin: origin, destination: destination, vias: vias) {
+           let url = nativeURL(scheme: "iosamap://path", origin: origin, destination: destination, vias: vias, travel: travel) {
             app.open(url, options: [:], completionHandler: nil)
             return true
         }
         if let probe = URL(string: "amapuri://"), app.canOpenURL(probe),
-           let url = nativeURL(scheme: "amapuri://route/plan/", origin: origin, destination: destination, vias: vias) {
+           let url = nativeURL(scheme: "amapuri://route/plan/", origin: origin, destination: destination, vias: vias, travel: travel) {
             app.open(url, options: [:], completionHandler: nil)
             return true
         }
-        if let url = webURL(origin: origin, destination: destination, vias: vias, policy: policy) {
+        if let url = webURL(origin: origin, destination: destination, vias: vias, policy: policy, travel: travel) {
             app.open(url, options: [:], completionHandler: nil)
         }
         return false
@@ -40,11 +42,12 @@ enum AMapLauncher {
         String(format: "%.6f", v)
     }
 
-    static func nativeURL(scheme: String, origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint]) -> URL? {
+    static func nativeURL(scheme: String, origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint],
+                          travel: DrawTravel = .driving) -> URL? {
         var q = "sourceApplication=RouteOptimizer"
         q += "&sid=&slat=\(coord(origin.lat))&slon=\(coord(origin.lng))&sname=\(enc(origin.name))"
         q += "&did=&dlat=\(coord(destination.lat))&dlon=\(coord(destination.lng))&dname=\(enc(destination.name))"
-        q += "&dev=0&t=0"
+        q += "&dev=0&t=\(travel.uriType)"
         if !vias.isEmpty {
             q += "&vian=\(vias.count)"
             q += "&vialons=" + vias.map { coord($0.lng) }.joined(separator: "|")
@@ -57,7 +60,8 @@ enum AMapLauncher {
         return URL(string: s.replacingOccurrences(of: "|", with: "%7C"))
     }
 
-    static func webURL(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int) -> URL? {
+    static func webURL(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int,
+                       travel: DrawTravel = .driving) -> URL? {
         func seg(_ p: PlacePoint) -> String {
             "\(coord(p.lng)),\(coord(p.lat)),\(enc(p.name))"
         }
@@ -70,7 +74,7 @@ enum AMapLauncher {
         }
         var s = "https://uri.amap.com/navigation"
             + "?from=\(seg(origin))&to=\(seg(destination))"
-            + "&mode=car&policy=\(uriPolicy)&src=RouteOptimizer&callnative=1"
+            + "&mode=\(travel.webMode)&policy=\(uriPolicy)&src=RouteOptimizer&callnative=1"
         if vias.count == 1 {
             s += "&via=\(seg(vias[0]))"
         } else if vias.count > 1 {
