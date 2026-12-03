@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -9,10 +10,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        // 高德 iOS SDK 初始化（拿到 key 后填入）
+        AMapConfig.configure()
+
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.backgroundColor = .white
-        let vc = RouteViewController()
-        window.rootViewController = vc
+        let root = UIHostingController(rootView: RootView())
+        window.rootViewController = root
         window.makeKeyAndVisible()
         self.window = window
         return true
