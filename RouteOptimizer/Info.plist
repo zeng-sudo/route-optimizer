@@ -42,7 +42,7 @@
 		<string>amap</string>
 		<string>androidamap</string>
 	</array>
-	<!-- 允许加载 http/https（CDN 地图、豆包 API） -->
+	<!-- 允许加载 http/https（豆包 API 等） -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -50,8 +50,13 @@
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
 	</dict>
-	<!-- 地图需要定位权限（可选，若网页调用定位） -->
+	<!-- 地图需要定位权限 -->
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>用于定位当前出发位置并规划路线</string>
+	<!-- 语音识别权限 -->
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于将你的语音转成文字，填入路线描述</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于采集你的语音进行路线描述输入</string>
 </dict>
 </plist>
