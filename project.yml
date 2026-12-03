@@ -19,6 +19,7 @@ targets:
         excludes:
           - "Info.plist"
     info:
+      path: RouteOptimizer/Info.plist
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 路线选优
