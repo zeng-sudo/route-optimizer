@@ -14,13 +14,19 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
+      - name: Install CocoaPods
+        run: brew install cocoapods
+
       - name: Generate Xcode project
         run: xcodegen generate
+
+      - name: Install Pod dependencies
+        run: pod install --repo-update
 
       - name: Build IPA (TrollStore)
         uses: Zeu1s/trollstore-ipa@v1
         with:
-          project: RouteOptimizer.xcodeproj
+          workspace: RouteOptimizer.xcworkspace
           scheme: RouteOptimizer
           version: 1.0.0
           build-number: 1
