@@ -55,12 +55,12 @@ enum HybridPlanner {
     }
 
     /// 目标函数单位为分钟：耗时 + 里程/收费/道路偏好惩罚。无用户偏好时不虚构道路配比。
-    static func score(_ path: AMapPath, preferences: [String: Int], baseline: Int, policies: [Int]) -> Double {
+    static func score(_ path: AMapPath, preferences: [String: Int], baseline: Int, policies: [Int], roads selectedRoads: Set<String> = Set(RoadStrategy.keys)) -> Double {
         let km = Double(path.distance) / 1000
         let roads = roadMeters(path)
         let total = Double(max(1, roads.values.reduce(0,+)))
         let highway = Double(roads["highway"] ?? 0) / 1000
-        let costWeight = policies.contains(14) || policies.contains(16) ? 1.5 : 0.35
+        let costWeight = policies.contains(14) || policies.contains(16) || policies.contains(1) ? 3.0 : 0.35
         var score = Double(path.duration) / 60 + km * 0.30 + Double(path.tolls) * costWeight
         if policies.contains(19) { score += (km - highway) * 0.9; score -= min(highway * 0.3, km * 0.3) }
         if policies.contains(12) {
@@ -76,7 +76,7 @@ enum HybridPlanner {
         }
         if baseline > 0 { score += max(0, Double(path.distance) / Double(baseline) - 1.15) * km * 2 }
         if path.restriction != 0 { score += 10000 }
-        return score + path.segmentPreferencePenalty
+        return score + path.segmentPreferencePenalty + RoadStrategy.penalty(roads,selected:selectedRoads)
     }
 
     static func combine(_ a: AMapPath, _ b: AMapPath) -> AMapPath? {
@@ -138,8 +138,53 @@ enum HybridPlanner {
         return tagged.sorted { $0.0 < $1.0 }.map { $0.1 }
     }
 
+    /// Prefer a point on this route that is geographically far from each competing route.
+    /// Points are taken from real route geometry, never fabricated.
+    static func distinctAnchors(_ path: AMapPath, mandatory: [PlacePoint], alternatives: [AMapPath]) -> [PlacePoint] {
+        let pts = path.points
+        guard pts.count > 2, mandatory.count < 8 else { return mandatory }
+        func nearest(_ point: [Double]) -> Int {
+            pts.indices.min { meters(pts[$0],point) < meters(pts[$1],point) } ?? 0
+        }
+        var tagged = mandatory.map { (nearest(coordinate($0)),$0) }
+        if zip(tagged,tagged.dropFirst()).contains(where: { $0.0.0 > $0.1.0 }) { return mandatory }
+        let pool = samples(pts,count:96)
+        func add(_ point: [Double]) {
+            guard tagged.count < 8, let first=pts.first, let last=pts.last,
+                  meters(first,point)>80, meters(last,point)>80,
+                  !tagged.contains(where:{ meters(coordinate($0.1),point)<120 }) else { return }
+            tagged.append((nearest(point),PlacePoint(name:"路线控制点",lng:point[0],lat:point[1])))
+        }
+        for alt in alternatives.prefix(11) {
+            let other = alt.points
+            guard other.count >= 2 else { continue }
+            // Distance to actual polyline segments, not only sparsely sampled vertices.
+            func separation(_ point: [Double]) -> Double {
+                var best = Double.infinity
+                let scale = cos(point[1] * Double.pi / 180)
+                for (a,b) in zip(other,other.dropFirst()) where a.count >= 2 && b.count >= 2 {
+                    let x = (a[0]-point[0])*scale, y = a[1]-point[1]
+                    let dx = (b[0]-a[0])*scale, dy = b[1]-a[1]
+                    let norm = dx*dx+dy*dy
+                    let t = norm > 0 ? max(0,min(1,-(x*dx+y*dy)/norm)) : 0
+                    best = min(best,hypot(x+t*dx,y+t*dy)*111195)
+                }
+                return best
+            }
+            if tagged.contains(where:{ separation(coordinate($0.1)) > 60 }) { continue }
+            let eligible = pool.filter { point in
+                meters(pts[0],point)>80 && meters(pts[pts.count-1],point)>80 &&
+                !tagged.contains(where:{meters(coordinate($0.1),point)<120})
+            }
+            if let best = eligible.map({($0,separation($0))}).max(by:{$0.1<$1.1}), best.1 > 30 { add(best.0) }
+        }
+        for anchor in anchors(path,mandatory:mandatory) where !mandatory.contains(anchor) { add(coordinate(anchor)) }
+        for point in samples(pts,count:8) { add(point) }
+        return tagged.sorted{$0.0<$1.0}.map{$0.1}
+    }
+
     /// 每段同时查询多个策略，保留有限 beam，真实路段拼接失败即丢弃。
-    static func search(stops: [PlacePoint], segmentPolicies: [[Int]], segmentKinds: [String] = [], preferences: [String:Int], avoid: Bool, baseline: Int, rankingPolicies: [Int], free: Bool = false, fetch: @escaping (PlacePoint,PlacePoint,Int) async throws -> [AMapPath] = { a,b,p in try await AMapService.driving(origin:a,destination:b,waypoints:[],policy:p) }) async throws -> [AMapPath] {
+    static func search(stops: [PlacePoint], segmentPolicies: [[Int]], segmentKinds: [String] = [], preferences: [String:Int], avoid: Bool, baseline: Int, rankingPolicies: [Int], free: Bool = false, roads: Set<String> = Set(RoadStrategy.keys), fetch: @escaping (PlacePoint,PlacePoint,Int) async throws -> [AMapPath] = { a,b,p in try await AMapService.driving(origin:a,destination:b,waypoints:[],policy:p) }) async throws -> [AMapPath] {
         guard stops.count >= 2, segmentPolicies.count == stops.count-1 else { return [] }
         var beam: [AMapPath] = []
         for i in 0..<(stops.count-1) {
@@ -170,7 +215,7 @@ enum HybridPlanner {
             }
             let merged = i == 0 ? ranked : beam.flatMap { x in ranked.compactMap { combine(x,$0) } }
             var next: [AMapPath] = []
-            for p in merged.sorted(by: { score($0,preferences:preferences,baseline:0,policies:rankingPolicies) < score($1,preferences:preferences,baseline:0,policies:rankingPolicies) }) {
+            for p in merged.sorted(by: { score($0,preferences:preferences,baseline:0,policies:rankingPolicies,roads:roads) < score($1,preferences:preferences,baseline:0,policies:rankingPolicies,roads:roads) }) {
                 if !next.contains(where: { sameRoute($0,p) }) { next.append(p) }
                 if next.count == 6 { break }
             }

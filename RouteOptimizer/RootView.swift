@@ -154,13 +154,12 @@ struct RootView: View {
                     .foregroundColor(.secondary)
             }
 
-            Picker("出行方式", selection: $vm.drawTravel) {
+            Picker("出行方式", selection: Binding(get: { vm.drawTravel }, set: { vm.setDrawTravel($0) })) {
                 ForEach(DrawTravel.allCases) { t in
                     Text(t.rawValue).tag(t)
                 }
             }
             .pickerStyle(SegmentedPickerStyle())
-            .onChange(of: vm.drawTravel) { vm.setDrawTravel($0) }
 
             Text("点击地图添加节点，相邻节点之间自动沿\(vm.drawTravel.rawValue)道路连接；可加任意多个节点，最后点「完成」")
                 .font(.caption2)
@@ -237,18 +236,7 @@ struct RootView: View {
                     Text(c.summary).font(.caption).foregroundColor(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Button { vm.sendToAMap(c) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "location.fill")
-                        Text("去高德导航")
-                    }
-                    .font(.subheadline.weight(.bold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color.blue)
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
-                }
+                navigationMenu(c, compact: true)
             }
 
             HStack {
@@ -460,8 +448,8 @@ struct RootView: View {
 
     private var policySection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("路线策略").font(.subheadline.weight(.bold))
-            Text("单选主策略；已有路线时切换自动重新算路").font(.caption).foregroundColor(.secondary)
+            Text("收费策略").font(.subheadline.weight(.bold))
+            Text("收费与道路独立；已有路线时自动重新算路").font(.caption).foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(vm.policies.indices, id: \.self) { i in
@@ -480,6 +468,23 @@ struct RootView: View {
                     .disabled(vm.isPlanning || vm.isCalculating || vm.drawMode)
                 }
             }
+            Text("道路策略（多选）").font(.subheadline.weight(.bold)).padding(.top,4)
+            Text("优先所选道路；取消高速则禁用已识别高速。县乡道含城市和其他道路。").font(.caption).foregroundColor(.secondary)
+            LazyVGrid(columns:[GridItem(.adaptive(minimum:75),spacing:8)],spacing:8) {
+                ForEach(RoadStrategy.keys.indices,id:\.self) { i in
+                    let key = RoadStrategy.keys[i]
+                    Button { vm.toggleRoad(key) } label: {
+                        Text(RoadStrategy.labels[i])
+                            .font(.footnote).padding(.vertical,7).frame(maxWidth:.infinity)
+                            .background(vm.selectedRoads.contains(key) ? Color.blue : Color(.secondarySystemBackground))
+                            .foregroundColor(vm.selectedRoads.contains(key) ? .white : .primary).cornerRadius(18)
+                    }.disabled(vm.isPlanning || vm.isCalculating || vm.drawMode)
+                }
+            }
+            Button { vm.toggleCongestion() } label: {
+                Label("避免拥堵",systemImage:vm.avoidCongestion ? "checkmark.square.fill" : "square")
+                    .font(.footnote)
+            }.disabled(vm.isPlanning || vm.isCalculating || vm.drawMode)
         }
     }
 
@@ -495,7 +500,7 @@ struct RootView: View {
             }
 
             if vm.roadShares.allSatisfy({ $0.percent == 0 }) {
-                Text("规划后显示道路分类估算，城市道路和未识别道路单列")
+                Text("规划后显示四类道路占比；城市及未识别道路合并至县乡道")
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
@@ -591,23 +596,7 @@ struct RootView: View {
                         .cornerRadius(8)
                 }
 
-                if c.navigationStops.count > 2 {
-                    Menu {
-                        ForEach(0...(c.navigationStops.count - 2 + 1), id: \.self) { i in
-                            Button(i == 0
-                                   ? "整条路线（含 \(c.navigationStops.count - 2) 个控制点）"
-                                   : "第 \(i) 段：\(c.navigationStops[i - 1].name) → \(c.navigationStops[i].name)") {
-                                vm.sendToAMap(c, segment: i == 0 ? nil : i - 1)
-                            }
-                        }
-                    } label: {
-                        sendLabel("发送到高德")
-                    }
-                } else {
-                    Button { vm.sendToAMap(c) } label: {
-                        sendLabel("发送到高德（重新算路）")
-                    }
-                }
+                navigationMenu(c, compact: false)
             }
         }
         .padding(12)
@@ -620,6 +609,31 @@ struct RootView: View {
                 .stroke(selected ? routeColor(c) : Color.clear, lineWidth: 1.5)
         )
         .onTapGesture { vm.select(c.id) }
+    }
+
+    private func navigationMenu(_ c: CandidateRoute, compact: Bool) -> some View {
+        Menu {
+            if c.canSendWhole {
+                Button(c.isUserDrawn ? "按全部手绘节点重新算路" : "发送整条路线") { vm.sendToAMap(c) }
+                if c.navigationStops.count <= (c.navigationTravel == .driving ? 3 : 2) {
+                    Button("备用：网页入口重新算路") { vm.sendToAMap(c,web:true) }
+                }
+            }
+            if c.navigationBatches.count > 1 {
+                ForEach(c.navigationBatches.indices,id:\.self) { i in
+                    Button("第 \(i+1) 批（保留全部节点）") { vm.sendToAMap(c,batch:i) }
+                }
+            }
+            if c.navigationStops.count > 2 {
+                ForEach(0..<(c.navigationStops.count-1),id:\.self) { i in
+                    Button("第 \(i+1) 段：\(c.navigationStops[i].name) → \(c.navigationStops[i+1].name)") {
+                        vm.sendToAMap(c,segment:i)
+                    }
+                }
+            }
+        } label: {
+            sendLabel(compact ? "去高德" : "发送到高德")
+        }.disabled(c.navigationStops.count < 2)
     }
 
     private func sendLabel(_ text: String) -> some View {

@@ -109,16 +109,16 @@ struct DoubaoClient {
     """
 
     static func parse(text: String, currentOrigin: String, currentDestination: String,
-                      policies: [Int] = [], currentWaypoints: [String] = []) async throws -> [String: Any] {
+                      policies: [Int] = [], currentWaypoints: [String] = [], roads: Set<String> = Set(RoadStrategy.keys), congestion: Bool = false) async throws -> [String: Any] {
         let policyNames: [Int: String] = [
-            10: "高德默认", 19: "高速优先", 13: "不走高速",
+            10: "允许收费", 1: "免费（零收费）", 19: "高速优先", 13: "不走高速",
             16: "不走高速、避免收费", 15: "不走高速、避免拥堵", 14: "避免收费", 12: "避免拥堵"
         ]
         let policyDesc = policies.isEmpty
             ? "（未勾选策略，按默认处理）"
             : "（用户已勾选策略：" + policies.map { policyNames[$0] ?? "\($0)" }.joined(separator: "、") + "）"
 
-        let user = "用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n当前必经点（必须保留顺序）：\(currentWaypoints.joined(separator:"、"))\n用户勾选的路线策略：\(policyDesc)\n（重要：用户选择非默认策略时它是主策略，不得改成互斥策略。13表示不走高速且免费，19表示高速优先。10默认时可从描述推断策略。不能虚构地点。如果用户描述里没有明确起点/终点，origin/destination 返回空字符串。）"
+        let user = "收费策略和道路选择互相独立。用户选择道路：\(roads.sorted().joined(separator: ","))；避堵：\(congestion)。不得将允许收费等同于高速或免费等同于不走高速。\n用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n当前必经点（必须保留顺序）：\(currentWaypoints.joined(separator:"、"))\n用户勾选的路线策略：\(policyDesc)\n（重要：用户选择非默认策略时它是主策略，不得改成互斥策略。13表示不走高速且免费，19表示高速优先。10默认时可从描述推断策略。不能虚构地点。如果用户描述里没有明确起点/终点，origin/destination 返回空字符串。）"
 
         // 与 server.js 一致：预算逐级加大重试 2 次
         let budgets = [2000, 4000]

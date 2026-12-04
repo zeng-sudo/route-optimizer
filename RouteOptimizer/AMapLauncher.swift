@@ -4,7 +4,7 @@ import UIKit
 /// 传递的是有序控制点，而不是可锁定的完整导航轨迹。
 enum AMapLauncher {
     static func launch(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int,
-                       travel: DrawTravel = .driving, completion: @escaping (String) -> Void) {
+                       travel: DrawTravel = .driving, preferWeb: Bool = false, completion: @escaping (String) -> Void) {
         let app = UIApplication.shared
         guard let url = nativeURL(origin:origin,destination:destination,vias:vias,travel:travel) else {
             completion("高德链接参数无效，请逐段发送"); return
@@ -17,6 +17,7 @@ enum AMapLauncher {
                 completion(success ? "已打开高德网页规划入口；高德会重新算路" : "高德 App 和网页均未能打开")
             }
         }
+        if preferWeb { webFallback(); return }
         // open 的回调仅代表系统是否成功交给高德，不能证明对方接收了全部参数。
         if app.canOpenURL(url) {
             app.open(url,options:[:]) { success in
@@ -44,7 +45,7 @@ enum AMapLauncher {
         guard vias.count <= 1, vias.isEmpty || travel == .driving, ([origin]+vias+[destination]).allSatisfy(valid), var c = URLComponents(string:"https://uri.amap.com/navigation") else { return nil }
         func seg(_ p: PlacePoint) -> String { "\(coord(p.lng)),\(coord(p.lat)),\(name(p))" }
         let pref: String
-        switch policy { case 12: pref = "1"; case 14: pref = "2"; case 13,15,16: pref = "3"; default: pref = "0" }
+        switch policy { case 12: pref = "1"; case 1,14,17: pref = "2"; case 13,15,16,18: pref = "3"; default: pref = "0" }
         var q = [URLQueryItem(name:"from",value:seg(origin)),URLQueryItem(name:"to",value:seg(destination)),URLQueryItem(name:"mode",value:travel.webMode),URLQueryItem(name:"policy",value:pref),URLQueryItem(name:"src",value:"RouteOptimizer"),URLQueryItem(name:"callnative",value:"1")]
         if let v = vias.first { q.append(URLQueryItem(name:"via",value:seg(v))) }
         c.queryItems = q

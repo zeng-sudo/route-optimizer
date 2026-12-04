@@ -11,16 +11,20 @@ struct RoutePolicy: Identifiable, Equatable {
     var isOn: Bool = false
 
     static let all: [RoutePolicy] = [
-        RoutePolicy(id: 10, label: "高德默认", isOn: true),
-        RoutePolicy(id: 19, label: "高速优先（收费）"),
-        RoutePolicy(id: 13, label: "不走高速（免费）"),
-        RoutePolicy(id: 12, label: "避免拥堵")
+        RoutePolicy(id: 10, label: "高德默认（允许收费）", isOn: true),
+        RoutePolicy(id: 14, label: "少收费"),
+        RoutePolicy(id: 1, label: "免费（零过路费）")
     ]
 
     static func policyName(_ id: Int) -> String {
         if id == 99 { return "智能混合" }
-        if [1,13,14,15,16,18].contains(id) { return "普通道路候选" }
-        return all.first(where: { $0.id == id })?.label ?? "策略 \(id)"
+        switch id {
+        case 1,14,17: return "费用优先"
+        case 13,15,16,18: return "普通道路"
+        case 19,20: return "高速优先"
+        case 12: return "避拥堵"
+        default: return "高德推荐"
+        }
     }
     static func selection(_ id: Int) -> [RoutePolicy] {
         all.map { var p = $0; p.isOn = p.id == id; return p }
@@ -49,13 +53,25 @@ struct RoutePolicy: Identifiable, Equatable {
     }
     static func requests(_ id: Int, avoid: Bool, free: Bool) -> [Int] {
         if avoid && free { return [16,18,13,1] }
-        if avoid { return [13,15,16,18] }
-        if free { return [1,14,17] }
+        if avoid { return id == 14 ? [16,18,13,15] : [13,15,16,18] }
+        if free { return [1,14,17,10,19] }
         switch id {
+        case 14: return [14,17,16,18,10,19]
         case 19: return [19,20]
         case 12: return [12,17,20]
-        default: return [10,12,13,19]
+        default: return [10,12,13,19,14]
         }
+    }
+}
+
+enum RoadStrategy {
+    static let keys = ["highway","national","provincial","county"]
+    static let labels = ["高速","国道","省道","县乡道"]
+    static func group(_ key: String) -> String {
+        ["other","unknown"].contains(key) ? "county" : key
+    }
+    static func penalty(_ meters: [String:Int], selected: Set<String>) -> Double {
+        Double(meters.reduce(0) { $0 + (selected.contains(group($1.key)) ? 0 : $1.value) }) / 1000 * 2.5
     }
 }
 
@@ -105,15 +121,13 @@ struct RoadShare: Identifiable {
         RoadShare(key: "highway", label: "高速公路", colorHex: "#ef4444"),
         RoadShare(key: "national", label: "国道", colorHex: "#2563eb"),
         RoadShare(key: "provincial", label: "省道", colorHex: "#0ea5e9"),
-        RoadShare(key: "county", label: "县乡道路", colorHex: "#22c55e"),
-        RoadShare(key: "other", label: "城市及其他道路", colorHex: "#64748b"),
-        RoadShare(key: "unknown", label: "未识别道路", colorHex: "#94a3b8")
+        RoadShare(key: "county", label: "县乡道", colorHex: "#22c55e")
     ]
 
     static func list(from shares: [String: Int]) -> [RoadShare] {
         categories.map { c in
             var s = c
-            s.percent = shares[c.key] ?? 0
+            s.percent = (shares[c.key] ?? 0) + (c.key == "county" ? (shares["other"] ?? 0) + (shares["unknown"] ?? 0) : 0)
             return s
         }
     }
@@ -155,6 +169,25 @@ enum DrawTravel: String, CaseIterable, Identifiable {
         case .walking: return "walk"
         case .cycling: return "ride"
         }
+    }
+}
+
+/// Overlapping chunks preserve every user node; non-driving URI accepts two endpoints only.
+enum AMapTransfer {
+    static func canSendWhole(count: Int, travel: DrawTravel) -> Bool {
+        count >= 2 && count <= (travel == .driving ? 10 : 2)
+    }
+    static func batches(count: Int, travel: DrawTravel) -> [Range<Int>] {
+        guard count >= 2 else { return [] }
+        let capacity = travel == .driving ? 10 : 2
+        var result: [Range<Int>] = []
+        var start = 0
+        while start < count-1 {
+            let end = min(count,start+capacity)
+            result.append(start..<end)
+            start = end-1
+        }
+        return result
     }
 }
 
@@ -209,6 +242,9 @@ struct CandidateRoute: Identifiable {
     var nodeCount: Int = 0
     var navigationStops: [PlacePoint] = []
     var navigationTravel: DrawTravel = .driving
+    var navigationPolicy: Int = 10
+    var navigationBatches: [Range<Int>] { AMapTransfer.batches(count: navigationStops.count, travel: navigationTravel) }
+    var canSendWhole: Bool { AMapTransfer.canSendWhole(count: navigationStops.count, travel: navigationTravel) }
 
     var shareList: [RoadShare] { RoadShare.list(from: shares) }
     var summary: String {

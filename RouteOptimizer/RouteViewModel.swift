@@ -24,6 +24,12 @@ final class RouteViewModel: ObservableObject {
     private var initialRoadKind = "any"
     private var parsedPolicyIds: [Int] = []
     private var manualPolicy = false
+    @Published var selectedRoads = Set(RoadStrategy.keys)
+    @Published var avoidCongestion = false
+    private var completedRoads = Set(RoadStrategy.keys)
+    private var completedCongestion = false
+    private var manualRoads = false
+    private var manualCongestion = false
     private var completedPolicy = 10
     private var aiProvider = ""
     var activePolicy: Int { policies.first(where: { $0.isOn })?.id ?? 10 }
@@ -32,13 +38,37 @@ final class RouteViewModel: ObservableObject {
         guard !isPlanning, !isCalculating, !drawMode else { return }
         guard id != activePolicy || !manualPolicy else { return }
         let shouldReplan = !candidates.isEmpty || (!originText.isEmpty && !destinationText.isEmpty) || !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        manualPolicy = id != 10
+        manualPolicy = true
         policies = RoutePolicy.selection(id)
         candidates = []; selectedId = nil; aiPlan = nil; roadShares = RoadShare.categories; roadSharesSource = ""; completedInput = []
         if shouldReplan { calculate() }
     }
     private var completedInput: [String] = []
     private var preferredShares: [String:Int] = [:]
+    func toggleRoad(_ key: String) {
+        guard !isPlanning, !isCalculating, !drawMode else { return }
+        if selectedRoads.contains(key) {
+            guard selectedRoads.count > 1 else { statusMessage = "至少选择一种道路"; return }
+            selectedRoads.remove(key)
+        } else { selectedRoads.insert(key) }
+        manualRoads = true
+        replanAfterStrategyChange()
+    }
+
+    func toggleCongestion() {
+        guard !isPlanning, !isCalculating, !drawMode else { return }
+        avoidCongestion.toggle()
+        manualCongestion = true
+        replanAfterStrategyChange()
+    }
+
+    private func replanAfterStrategyChange() {
+        let ready = !candidates.isEmpty || (!originText.isEmpty && !destinationText.isEmpty) || !description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+        candidates = []; selectedId = nil; aiPlan = nil
+        roadShares = RoadShare.categories; roadSharesSource = ""; completedInput = []
+        if ready { calculate() }
+    }
+
 
     // MARK: - 结果状态
 
@@ -121,7 +151,7 @@ final class RouteViewModel: ObservableObject {
                     return
                 }
                 let parsed = try await AIOrchestrator.parse(
-                    text: desc, currentOrigin: oText, currentDestination: dText, policies: selectedPolicies, currentWaypoints: viaText
+                    text: desc, currentOrigin: oText, currentDestination: dText, policies: selectedPolicies, currentWaypoints: viaText, roads: selectedRoads, congestion: avoidCongestion
                 )
                 let result = parsed["result"] as? [String: Any] ?? [:]
                 guard description.trimmingCharacters(in: .whitespacesAndNewlines) == desc, originText == oText, destinationText == dText, waypoints == viaText, policies.filter({$0.isOn}).map({$0.id}) == selectedPolicies else { throw AppError("输入已修改，请重新规划") }
@@ -164,10 +194,20 @@ final class RouteViewModel: ObservableObject {
         }
         parsedPolicyIds = result["policies"] as? [Int] ?? []
         if !manualPolicy {
-            let inferred = RoutePolicy.explicit(description) ?? ((result["avoidHighway"] as? Bool) == true && mixedPlan.isEmpty ? 13 : (parsedPolicyIds.filter { [12,13,19].contains($0) }.count == 1 ? parsedPolicyIds.first(where: { [12,13,19].contains($0) }) ?? 10 : 10))
-            policies = RoutePolicy.selection(inferred)
+            let fee = RoutePolicy.free(description) ? 1 : (["少收费","省钱","少花钱"].contains(where:{description.contains($0)}) ? 14 : 10)
+            policies = RoutePolicy.selection(fee)
         }
-        avoidHighway = RoutePolicy.noHighway(description) || activePolicy == 13 || (!manualPolicy && (result["avoidHighway"] as? Bool) == true)
+        if !manualRoads && mixedPlan.isEmpty {
+            if RoutePolicy.noHighway(description) || (result["avoidHighway"] as? Bool) == true {
+                selectedRoads.remove("highway")
+                if selectedRoads.isEmpty { selectedRoads = Set(["national","provincial","county"]) }
+            } else if RoutePolicy.explicit(description) == 19 {
+                selectedRoads = Set(["highway"])
+            }
+        }
+        if !manualCongestion && RoutePolicy.explicit(description) == 12 { avoidCongestion = true }
+        avoidHighway = RoutePolicy.noHighway(description) || !selectedRoads.contains("highway")
+
 
         let interpretation = result["interpretation"] as? String ?? ""
         aiPlan = AIPlanResult(
@@ -221,18 +261,19 @@ final class RouteViewModel: ObservableObject {
         let policySnapshot = policies.filter { $0.isOn }.map { $0.id }
         let selected = policySnapshot.first ?? 10
         let explicitMixed = !mixedPlan.isEmpty
-        // The current UI strategy is authoritative. Text prohibitions cannot be silently overridden.
-        avoidHighway = selected == 13 || RoutePolicy.noHighway(description) || (useAIRecommend && avoidHighway)
-        let requireFree = selected == 13 || RoutePolicy.free(description)
-        if selected == 19 && (avoidHighway || requireFree) {
-            throw AppError("高速优先与描述中的禁高速/免费要求冲突，请修改描述或策略")
-        }
+        let roadSnapshot = selectedRoads
+        let congestionSnapshot = avoidCongestion
+        avoidHighway = !roadSnapshot.contains("highway") || RoutePolicy.noHighway(description)
+        let requireFree = selected == 1 || RoutePolicy.free(description)
         if avoidHighway && explicitMixed && (initialPolicy == 19 || mixedPlan.contains { ($0["policy"] as? Int) == 19 || ($0["roadKind"] as? String) == "highway" }) {
-            throw AppError("全程不走高速与分段高速要求冲突，请修改描述")
+            throw AppError("道路策略禁止高速，与分段高速要求冲突")
         }
         var ranking: [Int] = [selected]
         if requireFree { ranking.append(16) }
-        let ids = RoutePolicy.requests(selected,avoid:avoidHighway,free:requireFree)
+        if congestionSnapshot { ranking.append(12) }
+        if roadSnapshot == Set(["highway"]) { ranking.append(19) }
+        var ids = RoutePolicy.requests(selected,avoid:avoidHighway,free:requireFree)
+        if congestionSnapshot { for id in (avoidHighway ? (requireFree ? [18] : [15]) : (requireFree ? [17] : [12,20])) where !ids.contains(id) { ids.append(id) } }
         statusMessage = "正在搜索多种道路走廊…"
         let basePaths = await withTaskGroup(of: [AMapPath].self) { group in
             for p in ids { group.addTask { (try? await AMapService.driving(origin:origin,destination:destination,waypoints:vias,policy:p)) ?? [] } }
@@ -245,7 +286,7 @@ final class RouteViewModel: ObservableObject {
         let avoid = avoidHighway
         let usable = basePaths.filter { HybridPlanner.allowed($0, avoid:avoid, free:requireFree) && HybridPlanner.visits($0, stops:[origin]+vias+[destination]) }
         let baseline = usable.map { $0.distance }.min() ?? 0
-        func score(_ path: AMapPath) -> Double { HybridPlanner.score(path,preferences:preferences,baseline:baseline,policies:ranking) }
+        func score(_ path: AMapPath) -> Double { HybridPlanner.score(path,preferences:preferences,baseline:baseline,policies:ranking,roads:roadSnapshot) }
         var paths = explicitMixed ? [] : usable
         var mandatory = vias
         if explicitMixed {
@@ -272,26 +313,26 @@ final class RouteViewModel: ObservableObject {
                 segmentIds.append([current]); segmentKinds.append(currentKind)
             }
             statusMessage = "正在逐段执行用户指定道路策略…"
-            paths = try await HybridPlanner.search(stops:[origin]+mandatory+[destination],segmentPolicies:segmentIds.map { $0 == [13] ? [13,15,16] : $0 },segmentKinds:segmentKinds,preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree)
+            paths = try await HybridPlanner.search(stops:[origin]+mandatory+[destination],segmentPolicies:segmentIds.map { $0 == [13] ? [13,15,16] : $0 },segmentKinds:segmentKinds,preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree,roads:roadSnapshot)
         } else if !usable.isEmpty {
             // 从真实路线提取最多两组走廊，逐段请求高速、普通道路等可行路段，再进行有限组合搜索。
             var corridors: [AMapPath] = []
             for p in usable.sorted(by: { score($0) < score($1) }) where !corridors.contains(where: { HybridPlanner.sameRoute($0,p) }) {
                 corridors.append(p); if corridors.count == 2 { break }
             }
-            for (index, corridor) in corridors.enumerated() where corridor.distance >= 15000 && vias.isEmpty && (selected == 10 || selected == 13) {
+            for (index, corridor) in corridors.enumerated() where corridor.distance >= 15000 && vias.isEmpty && (selected == 10 || selected == 1 || roadSnapshot.count < 4) {
                 let sample = HybridPlanner.samples(corridor.points,count:2).map { PlacePoint(name:"混合搜索节点",lng:$0[0],lat:$0[1]) }
                 guard !sample.isEmpty else { continue }
                 let stops = [origin]+sample+[destination]
                 let options = Array(RoutePolicy.requests(selected,avoid:avoid,free:requireFree).prefix(2))
                 statusMessage = "正在组合第 \(index+1) 个道路走廊…"
-                let hybrids = try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree)
+                let hybrids = try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree,roads:roadSnapshot)
                 paths += hybrids
             }
             if !vias.isEmpty {
                 let stops = [origin]+vias+[destination]
                 let options = RoutePolicy.requests(selected,avoid:avoid,free:requireFree)
-                paths += try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree)
+                paths += try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking,free:requireFree,roads:roadSnapshot)
             }
         }
         var unique: [AMapPath] = []
@@ -304,22 +345,19 @@ final class RouteViewModel: ObservableObject {
         var cands: [CandidateRoute] = unique.enumerated().map { i,p in
             var path = p; path.index = i
             var c = makeCandidate(path,colorIndex:i)
-            c.navigationStops = [origin]+HybridPlanner.anchors(path,mandatory:mandatory)+[destination]
+            c.navigationStops = [origin]+HybridPlanner.distinctAnchors(path,mandatory:mandatory,alternatives:unique.filter { !HybridPlanner.sameRoute($0,path) })+[destination]
+            c.navigationPolicy = avoid ? (requireFree ? 16 : 13) : (requireFree || selected == 14 ? 14 : (congestionSnapshot ? 12 : path.policy))
             return c
         }
         cands[0].isAIChoice = true
-        cands[0].aiReason = "当前策略：\(RoutePolicy.all.first(where: { $0.id == selected })?.label ?? "高德默认")；按真实道路、耗时及收费排序。"
-        if useAIRecommend && !RuntimeCredentials.value("openAIKey").isEmpty {
-            isRecommending = true
-            let review = try? await AIOrchestrator.review(description: description, policy: selected, candidates: cands)
-            isRecommending = false
-            if let review = review, !review.isEmpty { cands[0].aiReason += " GPT复核：" + review }
-        }
+        cands[0].aiReason = "收费策略：\(RoutePolicy.all.first(where: { $0.id == selected })?.label ?? "高德默认")；按真实道路、耗时及收费排序。"
         guard inputSnapshot == [originText,destinationText,description]+waypoints, policySnapshot == policies.filter({$0.isOn}).map({$0.id}) else { throw AppError("规划期间输入已修改，请重新规划") }
         resolvedWaypoints = mandatory
         resolvedWaypointKeys = ["__invalid__"]
         completedInput = inputSnapshot
         completedPolicy = selected
+        completedRoads = roadSnapshot
+        completedCongestion = congestionSnapshot
         candidates = cands
         let chosen = cands.first(where: { $0.isAIChoice }) ?? cands[0]
         selectedId = chosen.id
@@ -335,9 +373,9 @@ final class RouteViewModel: ObservableObject {
 
     private func makeCandidate(_ path: AMapPath, colorIndex: Int) -> CandidateRoute {
         let info = RoadClassifier.analyze(path.steps)
-        let label = RoutePolicy.policyName(path.policy) + (path.index > 0 ? " 备选\(path.index + 1)" : "")
+        let label = "方案 \(colorIndex + 1) · " + RoutePolicy.policyName(path.policy)
         return CandidateRoute(
-            id: "p\(path.policy)-\(path.index)",
+            id: UUID().uuidString,
             label: label,
             policy: path.policy,
             distanceKm: Double(path.distance) / 1000,
@@ -399,7 +437,7 @@ final class RouteViewModel: ObservableObject {
 
     private func applyShares(of c: CandidateRoute) {
         roadShares = c.shareList
-        roadSharesSource = "路线返回数据估算（未识别道路单列）"
+        roadSharesSource = "实际路线估算（其他道路并入县乡道）"
     }
 
     func select(_ id: String) {
@@ -410,22 +448,32 @@ final class RouteViewModel: ObservableObject {
     }
 
     /// 候选路线独立保存导航节点，绝不拿其他候选的起终点或途经点替代。
-    func sendToAMap(_ c: CandidateRoute, segment: Int? = nil) {
-        guard !isCalculating, !isPlanning, candidates.contains(where: { $0.id == c.id }) else { return }
-        if !c.isUserDrawn && (completedInput != [originText,destinationText,description]+waypoints || completedPolicy != activePolicy) { statusMessage = "路线输入已修改，请重新规划后再发送"; return }
-        if c.isUserDrawn && (!drawGaps.isEmpty || drawPending > 0) { statusMessage = "手绘仍有未匹配段，不能发送"; return }
+    func sendToAMap(_ requested: CandidateRoute, segment: Int? = nil, batch: Int? = nil, web: Bool = false) {
+        guard !isCalculating, !isPlanning, let c = candidates.first(where: { $0.id == requested.id }) else {
+            statusMessage = "路线已更新，请重新选择"; return
+        }
+        if !c.isUserDrawn && (completedInput != [originText,destinationText,description]+waypoints || completedPolicy != activePolicy || completedRoads != selectedRoads || completedCongestion != avoidCongestion) { statusMessage = "路线输入已修改，请重新规划后再发送"; return }
+        // Drawn nodes can be handed to AMap even if our road matching was incomplete.
+        // The menu explicitly labels this as a fresh AMap calculation.
         let stops = c.navigationStops
         guard stops.count >= 2 else { statusMessage = "没有可发送的路线节点"; return }
-        let a: PlacePoint, b: PlacePoint, vias: [PlacePoint]
-        if let i = segment {
+        let subset: [PlacePoint]
+        if let batch = batch {
+            guard c.navigationBatches.indices.contains(batch) else { return }
+            subset = Array(stops[c.navigationBatches[batch]])
+        } else if let i = segment {
             guard i >= 0, i+1 < stops.count else { return }
-            a = stops[i]; b = stops[i+1]; vias = []
+            subset = Array(stops[i...i+1])
         } else {
-            a = stops[0]; b = stops[stops.count-1]; vias = Array(stops.dropFirst().dropLast())
+            guard c.canSendWhole else { statusMessage = "请选择分批或逐段发送"; isPanelVisible = true; return }
+            subset = stops
         }
-        guard vias.count <= 8, vias.isEmpty || c.navigationTravel == .driving else { statusMessage = "节点超限或非驾车多点路线，请逐段发送"; return }
-        AMapLauncher.launch(origin:a,destination:b,vias:vias,policy:c.policy,travel:c.navigationTravel) { [weak self] message in
-            self?.statusMessage = message
+        guard let a = subset.first, let b = subset.last else { return }
+        let vias = Array(subset.dropFirst().dropLast())
+        select(c.id)
+        let label = c.label
+        AMapLauncher.launch(origin:a,destination:b,vias:vias,policy:c.navigationPolicy,travel:c.navigationTravel,preferWeb:web) { [weak self] message in
+            self?.statusMessage = label + "：" + message
         }
     }
 
@@ -533,8 +581,17 @@ final class RouteViewModel: ObservableObject {
         )
         c.isUserDrawn = true
         c.nodeCount = n
-        c.navigationStops = drawPoints
+        var stops = drawPoints
+        // Use matched road endpoints where close to the user node; never discard a node.
+        for i in stops.indices {
+            let candidate = drawSegments[i]?.points.first ?? (i > 0 ? drawSegments[i-1]?.points.last : nil)
+            if let point = candidate, point.count >= 2, HybridPlanner.meters(point,HybridPlanner.coordinate(stops[i])) <= 350 {
+                stops[i].lng = point[0]; stops[i].lat = point[1]
+            }
+        }
+        c.navigationStops = stops
         c.navigationTravel = drawTravel
+        c.navigationPolicy = !selectedRoads.contains("highway") ? (activePolicy == 1 ? 16 : 13) : (activePolicy == 1 || activePolicy == 14 ? 14 : (avoidCongestion ? 12 : 10))
         candidates.append(c)
 
         if drawMode || wasSelected || selectedId == nil {

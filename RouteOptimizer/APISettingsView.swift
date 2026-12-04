@@ -8,8 +8,6 @@ struct APISettingsView: View {
     @State private var jsKey = RuntimeCredentials.value("amapJSKey")
     @State private var securityCode = RuntimeCredentials.value("amapSecurityCode")
     @State private var doubaoKey = RuntimeCredentials.value("doubaoAPIKey")
-    @State private var openAIKey = RuntimeCredentials.value("openAIKey")
-    @State private var openAIModel = RuntimeCredentials.value("openAIModel").isEmpty ? "gpt-4.1-mini" : RuntimeCredentials.value("openAIModel")
     @State private var error = ""
     @State private var confirmNative = false
 
@@ -25,11 +23,6 @@ struct APISettingsView: View {
                 }
                 Section(header: Text("豆包 AI")) {
                     field("豆包 API Key", text: $doubaoKey)
-                }
-                Section(header: Text("GPT（可选，与豆包协作）")) {
-                    field("OpenAI API Key", text: $openAIKey)
-                    TextField("GPT 模型名称", text: $openAIModel).autocapitalization(.none).disableAutocorrection(true)
-                    Text("启用后会向 OpenAI 发送路线描述与候选路线摘要；API 独立计费。豆包不可用时 GPT 作为解析备用。").font(.caption)
                 }
                 Section(header: Text("地图与保存")) {
                     Text(AMapConfig.nativeSDKIncluded ? "完整版：默认安全启动，手动启用高德底图。" : "轻量兼容版：使用苹果底图，高德算路不受影响。")
@@ -66,8 +59,7 @@ struct APISettingsView: View {
         do {
             try RuntimeCredentials.save([
                 "amapIOSKey": iosKey, "amapWebServiceKey": webKey,
-                "amapJSKey": jsKey, "amapSecurityCode": securityCode, "doubaoAPIKey": doubaoKey,
-                "openAIKey": openAIKey, "openAIModel": openAIModel
+                "amapJSKey": jsKey, "amapSecurityCode": securityCode, "doubaoAPIKey": doubaoKey
             ])
             if native && AMapConfig.nativeMapAvailable {
                 AMapConfig.setupNativeSDK()
