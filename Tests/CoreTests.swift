@@ -73,6 +73,20 @@ let aa = HybridPlanner.distinctAnchors(p,mandatory:[],alternatives:[alt])
 let ab = HybridPlanner.distinctAnchors(alt,mandatory:[],alternatives:[p])
 check(!aa.isEmpty && !ab.isEmpty && aa != ab,"alternative routes get different actual anchors")
 check(AMapLauncher.nativeURL(origin:a,destination:b,vias:aa) != AMapLauncher.nativeURL(origin:a,destination:b,vias:ab),"different routes produce different URI")
+let vm=RouteViewModel()
+vm.originText="起点"; vm.destinationText="终点"
+vm.choosePolicy(1); vm.toggleRoad("highway"); vm.toggleCongestion()
+check(!vm.isPlanning && !vm.isCalculating && vm.candidates.isEmpty,"strategy changes never auto-start routing")
+let continuous=path("G312",[[121,31],[121.1,31],[121.2,31]],20000)
+let reversed=path("G312",[[121.1,31],[121.05,31],[121.2,31]],25000)
+check(DrawRoutePlanner.reversal(p,reversed)>0.9,"penalize opposite-direction continuation")
+check(DrawRoutePlanner.join(p,path("G312",[[121.101,31],[121.2,31]]))==nil,"reject disconnected drawing join")
+let matched=try await DrawRoutePlanner.plan(nodes:[a,via,b],travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,vias,_,_ in
+    guard vias==[via] else { throw AppError("waypoint missing") }
+    return [continuous]
+})
+check(matched.stops.count==3 && matched.path.points==continuous.points,"joint driving query preserves all nodes")
+check(DrawRoutePlanner.matchedStops(continuous,nodes:[a,PlacePoint(name:"off-road",lng:121.1,lat:31.1),b])==nil,"reject distant sketch node")
 print("All core checks passed (no network; platform APIs stubbed).")
 }
 }

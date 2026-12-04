@@ -171,28 +171,28 @@ enum AMapService {
     /// 手绘路线：相邻两个节点之间按出行方式沿道路连接（取第一条路线）。
     /// 驾车 → v3 driving；步行 → v3 walking；骑行 → v4 bicycling。
     static func segment(from a: PlacePoint, to b: PlacePoint, travel: DrawTravel) async throws -> AMapPath {
-        let path: AMapPath
+        guard let first = try await segmentCandidates(from:a,to:b,travel:travel).first else { throw AppError("未找到可行路线") }
+        return first
+    }
+
+    static func segmentCandidates(from a: PlacePoint, to b: PlacePoint, travel: DrawTravel) async throws -> [AMapPath] {
         switch travel {
         case .driving:
             let paths = try await driving(origin: a, destination: b, waypoints: [], policy: 10)
-            guard let first = paths.first else { throw AppError("未找到可行车路线") }
-            path = first
+            return paths
         case .walking:
             let obj = try await request("/v3/direction/walking", [
                 "origin": fmt(a), "destination": fmt(b), "output": "JSON"
             ])
             let paths = (obj["route"] as? [String: Any])?["paths"] as? [[String: Any]] ?? []
-            guard let first = paths.first else { throw AppError("未找到可行走路线") }
-            path = parsePath(first, policy: 10, index: 0)
+            return paths.enumerated().map { parsePath($1,policy:10,index:$0) }
         case .cycling:
             let obj = try await request("/v4/direction/bicycling", [
                 "origin": fmt(a), "destination": fmt(b)
             ], v4: true)
             let paths = (obj["data"] as? [String: Any])?["paths"] as? [[String: Any]] ?? []
-            guard let first = paths.first else { throw AppError("未找到可骑行路线") }
-            path = parsePath(first, policy: 10, index: 0)
+            return paths.enumerated().map { parsePath($1,policy:10,index:$0) }
         }
-        return path
     }
 
     private static func fmt(_ p: PlacePoint) -> String {

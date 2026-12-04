@@ -7,7 +7,7 @@ with tempfile.TemporaryDirectory() as tmp:
     model=model[:model.index('// MARK: - 颜色转换')]
     a=model.index('// MARK: - 路线配色'); b=model.index('// MARK: - 道路占比'); model=model[:a]+model[b:]
     (tmp/'RouteModel.swift').write_text(model)
-    for f in ['AMapService.swift','HybridPlanner.swift','URLSessionCompat.swift','DoubaoClient.swift','AIOrchestrator.swift','AMapLauncher.swift','RouteViewModel.swift']:
+    for f in ['AMapService.swift','HybridPlanner.swift','DrawRoutePlanner.swift','URLSessionCompat.swift','DoubaoClient.swift','AIOrchestrator.swift','AMapLauncher.swift','RouteViewModel.swift']:
         s=(src/f).read_text().replace('import UIKit','import Foundation').replace('import SwiftUI','').replace('import CoreLocation','')
         if f in ['AMapService.swift','URLSessionCompat.swift','DoubaoClient.swift','AIOrchestrator.swift']:
             s=s.replace('import Foundation','import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif',1)

@@ -37,14 +37,13 @@ final class RouteViewModel: ObservableObject {
     func choosePolicy(_ id: Int) {
         guard !isPlanning, !isCalculating, !drawMode else { return }
         guard id != activePolicy || !manualPolicy else { return }
-        let shouldReplan = !candidates.isEmpty || (!originText.isEmpty && !destinationText.isEmpty) || !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         manualPolicy = true
         policies = RoutePolicy.selection(id)
-        candidates = []; selectedId = nil; aiPlan = nil; roadShares = RoadShare.categories; roadSharesSource = ""; completedInput = []
-        if shouldReplan { calculate() }
+        invalidateForStrategyChange()
     }
     private var completedInput: [String] = []
     private var preferredShares: [String:Int] = [:]
+    private var parsedInput: [String] = []
     func toggleRoad(_ key: String) {
         guard !isPlanning, !isCalculating, !drawMode else { return }
         if selectedRoads.contains(key) {
@@ -52,21 +51,21 @@ final class RouteViewModel: ObservableObject {
             selectedRoads.remove(key)
         } else { selectedRoads.insert(key) }
         manualRoads = true
-        replanAfterStrategyChange()
+        invalidateForStrategyChange()
     }
 
     func toggleCongestion() {
         guard !isPlanning, !isCalculating, !drawMode else { return }
         avoidCongestion.toggle()
         manualCongestion = true
-        replanAfterStrategyChange()
+        invalidateForStrategyChange()
     }
 
-    private func replanAfterStrategyChange() {
-        let ready = !candidates.isEmpty || (!originText.isEmpty && !destinationText.isEmpty) || !description.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-        candidates = []; selectedId = nil; aiPlan = nil
-        roadShares = RoadShare.categories; roadSharesSource = ""; completedInput = []
-        if ready { calculate() }
+    private func invalidateForStrategyChange() {
+        candidates.removeAll { !$0.isUserDrawn }
+        if selectedRoute?.isUserDrawn != true { selectedId = nil; roadShares = RoadShare.categories; roadSharesSource = "" }
+        completedInput = []
+        statusMessage = "策略已更新，请手动点击 AI 智能规划或重新算路"
     }
 
 
@@ -110,7 +109,8 @@ final class RouteViewModel: ObservableObject {
     @Published private(set) var drawPending = 0
 
     /// 已匹配到道路的段：第 i 段 = 节点 i → 节点 i+1
-    private var drawSegments: [Int: AMapPath] = [:]
+    private var drawTask: Task<Void,Never>?
+    private var drawMatched: AMapPath?
     /// 每次 撤销 / 清空 / 改出行方式 都 +1，用来丢弃过期的异步结果
     private var drawRevision = 0
 
@@ -157,6 +157,7 @@ final class RouteViewModel: ObservableObject {
                 guard description.trimmingCharacters(in: .whitespacesAndNewlines) == desc, originText == oText, destinationText == dText, waypoints == viaText, policies.filter({$0.isOn}).map({$0.id}) == selectedPolicies else { throw AppError("输入已修改，请重新规划") }
                 aiProvider = parsed["provider"] as? String ?? "AI"
                 applyParse(result)
+                parsedInput = [originText,destinationText,description]+waypoints
                 statusMessage = "AI 解析完成，正在按策略算路…"
                 _ = try await planRoutes(useAIRecommend: true)
             } catch {
@@ -228,8 +229,20 @@ final class RouteViewModel: ObservableObject {
     /// 开始算路（用当前起终点 + 勾选策略）
     func calculate() {
         guard !isPlanning, !isCalculating, !drawMode else { return }
-        if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { smartPlan(); return }
-        mixedPlan = []; preferredShares = [:]; avoidHighway = false; initialPolicy = 10; initialRoadKind = "any"; parsedPolicyIds = []; aiPlan = nil
+        if let endpoints = RoutePolicy.endpoints(description), originText.isEmpty || destinationText.isEmpty {
+            if originText.isEmpty { originText = endpoints.0 }
+            if destinationText.isEmpty { destinationText = endpoints.1 }
+        }
+        guard !originText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              !destinationText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {
+            statusMessage = "请填写起终点，或点击 AI 智能规划解析描述"; return
+        }
+        if parsedInput != [originText,destinationText,description]+waypoints {
+            mixedPlan = []; preferredShares = [:]; avoidHighway = false; initialPolicy = 10; initialRoadKind = "any"; parsedPolicyIds = []; aiPlan = nil
+            if ["先走","再走","之后","然后走","途经","必须经过"].contains(where:{description.contains($0)}) && waypoints.isEmpty {
+                statusMessage = "分段描述请先点击 AI 智能规划，或手动填写途经点"; return
+            }
+        }
         Task { @MainActor [self] in
             do {
                 try await planRoutes(useAIRecommend: false)
@@ -484,182 +497,98 @@ final class RouteViewModel: ObservableObject {
 
     // MARK: - 手绘路线
 
-    /// 进入手绘模式：收起面板，点击地图即可添加节点
+    /// Editing only changes the draft; network requests start after an explicit button press.
     func beginDraw() {
         guard !isPlanning, !isCalculating else { return }
         drawMode = true
         withAnimation { isPanelVisible = false }
-        statusMessage = drawPoints.isEmpty
-            ? "点击地图添加节点，相邻节点之间会自动沿\(drawTravel.rawValue)道路连接，可以加任意多个"
-            : "继续手绘：点击地图添加节点（已有 \(drawPoints.count) 个）"
+        statusMessage = "点击地图添加节点，完成后手动匹配道路"
     }
 
-    /// 手绘模式下点击地图
     func addDrawPoint(_ coord: CLLocationCoordinate2D) {
         guard drawMode else { return }
-        let p = PlacePoint(
-            name: "节点 \(drawPoints.count + 1)",
-            lng: (coord.longitude * 1e6).rounded() / 1e6,
-            lat: (coord.latitude * 1e6).rounded() / 1e6
-        )
+        let p = PlacePoint(name:"节点 \(drawPoints.count+1)",lng:(coord.longitude*1e6).rounded()/1e6,lat:(coord.latitude*1e6).rounded()/1e6)
+        if let last=drawPoints.last, HybridPlanner.meters(HybridPlanner.coordinate(last),HybridPlanner.coordinate(p))<5 {
+            statusMessage = "节点太近，请在前方添加节点"; return
+        }
         drawPoints.append(p)
-        if drawPoints.count >= 2 {
-            planSegment(drawPoints.count - 2)
-            statusMessage = "已点 \(drawPoints.count) 处，正在匹配道路…"
-        } else {
-            statusMessage = "已点第 1 处，继续点击添加下一个节点"
-        }
-        refreshDrawRoute()
+        invalidateDrawing()
     }
 
-    /// 第 i 段（节点 i → 节点 i+1）沿道路匹配
-    private func planSegment(_ i: Int) {
-        guard i >= 0, i + 1 < drawPoints.count else { return }
-        let a = drawPoints[i]
-        let b = drawPoints[i + 1]
-        let travel = drawTravel
-        let revision = drawRevision
-        drawPending += 1
-        Task { @MainActor [self] in
-            defer { if revision == drawRevision { drawPending = max(0, drawPending - 1) } }
-            do {
-                let path = try await AMapService.segment(from: a, to: b, travel: travel)
-                guard revision == drawRevision else { return }
-                drawSegments[i] = path
-                refreshDrawRoute()
-            } catch {
-                guard revision == drawRevision else { return }
-                statusMessage = "第 \(i + 1) 段没能匹配到道路，暂时用直线连接：\(error.localizedDescription)"
-            }
-        }
+    private func invalidateDrawing() {
+        drawTask?.cancel(); drawTask = nil
+        drawRevision += 1
+        drawPending = 0
+        drawMatched = nil
+        candidates.removeAll { $0.isUserDrawn }
+        if selectedId == Self.drawnRouteId { selectedId = nil }
+        drawGaps = zip(drawPoints,drawPoints.dropFirst()).map { [$0.0,$0.1] }
+        statusMessage = drawPoints.isEmpty ? "点击地图添加节点" : "已绘制 \(drawPoints.count) 个节点，等待手动匹配"
     }
 
-    /// 根据当前节点 + 已匹配的段，重建「手绘路线」这条候选路线
-    private func refreshDrawRoute() {
-        let n = drawPoints.count
-        var gaps: [[PlacePoint]] = []
-        var points: [[Double]] = []
-        var steps: [AMapStep] = []
-        var distance = 0
-        var duration = 0
-
-        if n >= 2 {
-            for i in 0..<(n - 1) {
-                if let s = drawSegments[i] {
-                    append(s.points, to: &points)
-                    steps.append(contentsOf: s.steps)
-                    distance += s.distance
-                    duration += s.duration
-                } else {
-                    gaps.append([drawPoints[i], drawPoints[i + 1]])
-                    append([[drawPoints[i].lng, drawPoints[i].lat], [drawPoints[i + 1].lng, drawPoints[i + 1].lat]], to: &points)
-                }
-            }
-        }
-        drawGaps = gaps
-
-        let wasSelected = selectedId == Self.drawnRouteId
-        candidates.removeAll { $0.id == Self.drawnRouteId }
-        guard n >= 2 else {
-            if wasSelected { selectedId = candidates.first?.id }
-            return
-        }
-
-        let info = RoadClassifier.analyze(steps)
-        var c = CandidateRoute(
-            id: Self.drawnRouteId,
-            label: "手绘路线 · \(drawTravel.rawValue)",
-            policy: 10,
-            distanceKm: Double(distance) / 1000,
-            durationMin: Int((Double(duration) / 60).rounded()),
-            tolls: 0,
-            restriction: 0,
-            shares: info.shares,
-            roadNames: info.roads,
-            points: points,
-            steps: steps
-        )
-        c.isUserDrawn = true
-        c.nodeCount = n
-        var stops = drawPoints
-        // Use matched road endpoints where close to the user node; never discard a node.
-        for i in stops.indices {
-            let candidate = drawSegments[i]?.points.first ?? (i > 0 ? drawSegments[i-1]?.points.last : nil)
-            if let point = candidate, point.count >= 2, HybridPlanner.meters(point,HybridPlanner.coordinate(stops[i])) <= 350 {
-                stops[i].lng = point[0]; stops[i].lat = point[1]
-            }
-        }
-        c.navigationStops = stops
-        c.navigationTravel = drawTravel
-        c.navigationPolicy = !selectedRoads.contains("highway") ? (activePolicy == 1 ? 16 : 13) : (activePolicy == 1 || activePolicy == 14 ? 14 : (avoidCongestion ? 12 : 10))
-        candidates.append(c)
-
-        if drawMode || wasSelected || selectedId == nil {
-            selectedId = c.id
-            applyShares(of: c)
-        }
-    }
-
-    private func append(_ pts: [[Double]], to out: inout [[Double]]) {
-        for p in pts where p.count >= 2 {
-            if let last = out.last, abs(last[0] - p[0]) < 1e-7, abs(last[1] - p[1]) < 1e-7 { continue }
-            out.append(p)
-        }
-    }
-
-    /// 撤销最后一个节点
     func undoDrawPoint() {
         guard !drawPoints.isEmpty else { return }
         drawPoints.removeLast()
-        let maxIndex = drawPoints.count - 2
-        drawSegments = drawSegments.filter { $0.key <= maxIndex }
-        drawRevision += 1
-        drawPending = 0
-        refreshDrawRoute()
-        if drawPoints.count >= 2 { for i in 0..<(drawPoints.count-1) where drawSegments[i] == nil { planSegment(i) } }
-        statusMessage = drawPoints.isEmpty ? "已撤销全部节点，点击地图重新添加" : "已撤销，当前 \(drawPoints.count) 个节点"
+        invalidateDrawing()
     }
 
-    /// 清空手绘
     func clearDraw() {
-        drawPoints = []
-        drawSegments = [:]
-        drawGaps = []
+        drawTask?.cancel(); drawTask = nil
         drawRevision += 1
-        drawPending = 0
-        let wasSelected = selectedId == Self.drawnRouteId
-        candidates.removeAll { $0.id == Self.drawnRouteId }
-        if wasSelected { selectedId = candidates.first?.id }
+        drawPoints = []; drawGaps = []; drawMatched = nil; drawPending = 0
+        candidates.removeAll { $0.isUserDrawn }
+        if selectedId == Self.drawnRouteId { selectedId = candidates.first?.id }
         if drawMode { statusMessage = "已清空，点击地图重新添加节点" }
     }
 
-    /// 退出手绘模式；不足 2 个节点则视为取消
     func endDraw() {
-        drawMode = false
-        guard drawPoints.count >= 2, let c = candidates.first(where: { $0.id == Self.drawnRouteId }) else {
-            clearDraw()
-            statusMessage = "手绘路线至少需要 2 个节点，已取消"
-            return
+        guard drawPending == 0 else { return }
+        guard drawPoints.count >= 2 else {
+            drawMode = false; clearDraw(); statusMessage = "手绘路线至少需要 2 个节点，已取消"; return
         }
-        selectedId = c.id
-        applyShares(of: c)
-        fitToken += 1
-        statusMessage = "手绘路线完成：\(c.summary)。高德将按节点重新算路，必要时逐段发送"
+        if drawMatched != nil {
+            drawMode = false; fitToken += 1; return
+        }
+        let nodes = drawPoints
+        let travel = drawTravel
+        let fee = activePolicy
+        let roads = selectedRoads
+        let congestion = avoidCongestion
+        drawRevision += 1
+        let revision = drawRevision
+        drawPending = 1
+        statusMessage = "正在联合匹配所有手绘节点、优化道路衔接…"
+        drawTask = Task { @MainActor [self] in
+            defer { if revision == drawRevision { drawPending = 0; drawTask = nil } }
+            do {
+                let result = try await DrawRoutePlanner.plan(nodes:nodes,travel:travel,fee:fee,roads:roads,congestion:congestion)
+                guard revision == drawRevision, !Task.isCancelled else { return }
+                drawMatched = result.path
+                drawGaps = []
+                let info = RoadClassifier.analyze(result.path.steps)
+                var c = CandidateRoute(id:Self.drawnRouteId,label:"手绘路线 · "+travel.rawValue,policy:10,
+                    distanceKm:Double(result.path.distance)/1000,durationMin:Int((Double(result.path.duration)/60).rounded()),
+                    tolls:Double(result.path.tolls),restriction:result.path.restriction,shares:info.shares,roadNames:info.roads,
+                    points:result.path.points,steps:result.path.steps)
+                c.isUserDrawn = true; c.nodeCount = nodes.count
+                c.navigationStops = result.stops; c.navigationTravel = travel
+                c.navigationPolicy = !roads.contains("highway") ? (fee == 1 ? 16 : 13) : (fee == 1 || fee == 14 ? 14 : (congestion ? 12 : 10))
+                c.aiReason = "多节点联合匹配；按真实路网、距离、耗时和衔接方向筛选"
+                candidates.removeAll { $0.isUserDrawn }; candidates.append(c)
+                selectedId = c.id; applyShares(of:c)
+                drawMode = false; fitToken += 1
+                statusMessage = "手绘路线匹配完成：\(c.summary)。高德 App 会按控制点重新算路"
+            } catch {
+                guard revision == drawRevision, !Task.isCancelled else { return }
+                statusMessage = "未找到连续且符合约束的手绘路线：\(error.localizedDescription)。请调整节点后重试"
+            }
+        }
     }
 
-    /// 切换出行方式：已有的每一段都重新匹配道路
     func setDrawTravel(_ travel: DrawTravel) {
         guard travel != drawTravel else { return }
         drawTravel = travel
-        guard !drawPoints.isEmpty else { return }
-        drawSegments = [:]
-        drawRevision += 1
-        drawPending = 0
-        refreshDrawRoute()
-        if drawPoints.count >= 2 {
-            statusMessage = "正在按\(travel.rawValue)重新匹配道路…"
-            for i in 0..<(drawPoints.count - 1) { planSegment(i) }
-        }
+        invalidateDrawing()
     }
 
     // MARK: - 地图
