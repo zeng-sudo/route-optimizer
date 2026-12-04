@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as tmp:
             s=s.replace('import Foundation','import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif',1)
         (tmp/f).write_text(s)
     (tmp/'Platform.swift').write_text('''import Foundation
-    enum LocalSecrets { static let amapWebServiceKey=""; static let doubaoAPIKey="" }
+    enum RuntimeCredentials { static func value(_ key: String) -> String { "" } }
     enum AMapConfig { static let jsKey=""; static let securityJsCode=""; static let nativeMapAvailable=false }
     enum RoutePalette { static let plannedCount=8 }
     protocol ObservableObject {}

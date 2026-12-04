@@ -8,19 +8,22 @@ on:
 jobs:
   ipa:
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, lite]
     steps:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Generate local secret configuration
-        env:
-          AMAP_IOS_KEY: ${{ secrets.AMAP_IOS_KEY }}
-          AMAP_WEB_SERVICE_KEY: ${{ secrets.AMAP_WEB_SERVICE_KEY }}
-          AMAP_JS_KEY: ${{ secrets.AMAP_JS_KEY }}
-          AMAP_SECURITY_CODE: ${{ secrets.AMAP_SECURITY_CODE }}
-          DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
+      - name: Install CocoaPods
+        if: matrix.variant == 'full'
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then brew install cocoapods; fi
+
+      - name: Generate empty local configuration
         run: python3 scripts/configure_secrets.py
 
       - name: Test planning core
@@ -29,34 +32,44 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Build IPA (TrollStore)
+      - name: Install native map SDK
+        if: matrix.variant == 'full'
+        run: pod install --repo-update
+
+      - name: Build IPA (full)
+        if: matrix.variant == 'full'
+        uses: Zeu1s/trollstore-ipa@v1
+        with:
+          workspace: RouteOptimizer.xcworkspace
+          scheme: RouteOptimizer
+          version: 1.4.2
+          build-number: 7
+          ipa-name: RouteOptimizer-v1.4.2-full.ipa
+          artifact-name: ""
+
+      - name: Build IPA (lite)
+        if: matrix.variant == 'lite'
         uses: Zeu1s/trollstore-ipa@v1
         with:
           project: RouteOptimizer.xcodeproj
           scheme: RouteOptimizer
-          version: 1.4.1
-          build-number: 6
-          ipa-name: RouteOptimizer-v1.4.1-iOS16.ipa
+          version: 1.4.2
+          build-number: 7
+          ipa-name: RouteOptimizer-v1.4.2-lite.ipa
           artifact-name: ""
 
-      - name: Verify iOS compatibility package
+      - name: Verify iOS compatibility
         run: |
           set -euo pipefail
           app=$(find build-ipa/Payload -maxdepth 1 -name '*.app' | head -n 1)
           test -n "$app"
           min=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")
           python3 -c 'import sys; assert tuple(map(int, sys.argv[1].split("."))) <= (16,6), sys.argv[1]' "$min"
-          binary="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
-          if otool -L "$binary" | grep -E 'MAMapKit|AMapFoundation'; then
-            echo 'Unexpected native AMap framework linkage'
-            exit 1
-          fi
-          test -z "$(find "$app" \( -iname '*MAMapKit*' -o -iname '*AMapFoundation*' \) -print -quit)"
-          echo "Verified MinimumOSVersion=$min; no native AMap SDK"
+          echo "Verified MinimumOSVersion=$min"
 
-      - name: Upload iOS 16 compatibility IPA
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: routeoptimizer-ios16-ipa
-          path: build-ipa/RouteOptimizer-v1.4.1-iOS16.ipa
+          name: routeoptimizer-${{ matrix.variant }}-ipa
+          path: build-ipa/RouteOptimizer-v1.4.2-${{ matrix.variant }}.ipa
           if-no-files-found: error

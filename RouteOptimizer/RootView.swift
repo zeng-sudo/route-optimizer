@@ -4,6 +4,7 @@ import SwiftUI
 struct RootView: View {
 
     @StateObject private var vm = RouteViewModel()
+    @State private var showAPISettings = false
     /// 主题：light / dark（持久化）
     @AppStorage("appTheme") private var theme = "light"
 
@@ -49,6 +50,7 @@ struct RootView: View {
         .animation(.easeInOut(duration: 0.25), value: vm.isPanelVisible)
         .animation(.easeInOut(duration: 0.25), value: vm.drawMode)
         .preferredColorScheme(isDark ? .dark : .light)
+        .sheet(isPresented: $showAPISettings) { APISettingsView(vm: vm) }
     }
 
     // MARK: - 顶部栏
@@ -60,6 +62,14 @@ struct RootView: View {
                 Text("道路占比 · 路线策略 · AI 智能规划").font(.caption2).foregroundColor(.secondary)
             }
             Spacer()
+            Button { showAPISettings = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 34, height: 34)
+                    .background(Color(.systemBackground).opacity(0.92))
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("API 与地图设置")
             // 手绘路线开关
             Button {
                 if vm.drawMode { vm.endDraw() } else { vm.beginDraw() }

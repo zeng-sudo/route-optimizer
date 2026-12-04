@@ -46,7 +46,7 @@ final class RouteViewModel: ObservableObject {
 
     // MARK: - 地图
 
-    @Published var mapMode: MapMode = AMapConfig.nativeMapAvailable ? .amap : .apple
+    @Published var mapMode: MapMode = .apple
     @Published var mapNote = ""
     @Published var fitToken = 0
 

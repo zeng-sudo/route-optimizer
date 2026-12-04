@@ -14,25 +14,28 @@ import AMapFoundationKit
 ///   `platform=JS&s=rsv3&jscode=<安全密钥>` 后即可正常调用，且不校验 Referer。
 enum AMapConfig {
     /// 高德 iOS 平台 Key（安全码 / Bundle ID：com.routeoptimizer.app）
-    static let iosKey = LocalSecrets.amapIOSKey
+    static var iosKey: String { RuntimeCredentials.value("amapIOSKey") }
     /// 高德 Web端(JS API) Key
-    static let jsKey = LocalSecrets.amapJSKey
+    static var jsKey: String { RuntimeCredentials.value("amapJSKey") }
     /// 高德安全密钥 securityJsCode
-    static let securityJsCode = LocalSecrets.amapSecurityCode
+    static var securityJsCode: String { RuntimeCredentials.value("amapSecurityCode") }
 
     /// 初始化原生地图 SDK。**必须在任何 MAMapView 实例化之前调用**（AppDelegate 启动时）。
     ///
     /// 通过 ObjC 选择子直接调用：这几处方法名经 Swift 导入后存在多种写法
     /// （如 `sharedServices` 会被改写成 `shared()`），而工程在 Windows 上无法本地编译验证，
     /// 用 IMP 调用可以完全绕开命名歧义，运行效果与直接调用一致。
-    static var nativeMapAvailable: Bool {
+    static var nativeSDKIncluded: Bool {
         #if canImport(MAMapKit) && canImport(AMapFoundationKit)
-        return !iosKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return true
         #else
         return false
         #endif
     }
 
+    static var nativeMapAvailable: Bool { nativeSDKIncluded && !iosKey.isEmpty }
+
+    // Invoke only after an explicit in-app request, never during process launch.
     static func setupNativeSDK() {
         #if canImport(MAMapKit) && canImport(AMapFoundationKit)
         guard nativeMapAvailable else { return }

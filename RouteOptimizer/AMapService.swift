@@ -39,8 +39,8 @@ enum AMapService {
     /// v4 接口（如骑行）没有 status 字段，用 errcode == 0 表示成功
     private static func request(_ path: String, _ params: [String: String], v4: Bool = false) async throws -> [String: Any] {
         var items: [URLQueryItem]
-        if !LocalSecrets.amapWebServiceKey.isEmpty {
-            items = [URLQueryItem(name:"key",value:LocalSecrets.amapWebServiceKey)]
+        if !RuntimeCredentials.value("amapWebServiceKey").isEmpty {
+            items = [URLQueryItem(name:"key",value:RuntimeCredentials.value("amapWebServiceKey"))]
         } else {
             guard !AMapConfig.jsKey.isEmpty, !AMapConfig.securityJsCode.isEmpty else { throw AppError("未配置高德 Web 服务 Key") }
             // 旧版兼容模式；推荐使用官方 Web 服务 Key。

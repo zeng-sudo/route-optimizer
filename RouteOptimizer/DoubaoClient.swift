@@ -5,7 +5,7 @@ import Foundation
 struct DoubaoClient {
 
     /// 内嵌密钥（仅个人自用，风险自担）
-    static let apiKey = LocalSecrets.doubaoAPIKey
+    static var apiKey: String { RuntimeCredentials.value("doubaoAPIKey") }
     static let endpoint = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
     static let model = "doubao-seed-2-1-pro-260915"
 
