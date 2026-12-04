@@ -14,12 +14,6 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Install CocoaPods
-        run: |
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-
       - name: Generate local secret configuration
         env:
           AMAP_IOS_KEY: ${{ secrets.AMAP_IOS_KEY }}
@@ -35,15 +29,34 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      - name: Install Pod dependencies
-        run: pod install --repo-update
-
       - name: Build IPA (TrollStore)
         uses: Zeu1s/trollstore-ipa@v1
         with:
-          workspace: RouteOptimizer.xcworkspace
+          project: RouteOptimizer.xcodeproj
           scheme: RouteOptimizer
-          version: 1.4.0
-          build-number: 5
-          ipa-name: RouteOptimizer-trollstore.ipa
-          artifact-name: routeoptimizer-ipa
+          version: 1.4.1
+          build-number: 6
+          ipa-name: RouteOptimizer-v1.4.1-iOS16.ipa
+          artifact-name: ""
+
+      - name: Verify iOS compatibility package
+        run: |
+          set -euo pipefail
+          app=$(find build-ipa/Payload -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$app"
+          min=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")
+          python3 -c 'import sys; assert tuple(map(int, sys.argv[1].split("."))) <= (16,6), sys.argv[1]' "$min"
+          binary="$app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+          if otool -L "$binary" | grep -E 'MAMapKit|AMapFoundation'; then
+            echo 'Unexpected native AMap framework linkage'
+            exit 1
+          fi
+          test -z "$(find "$app" \( -iname '*MAMapKit*' -o -iname '*AMapFoundation*' \) -print -quit)"
+          echo "Verified MinimumOSVersion=$min; no native AMap SDK"
+
+      - name: Upload iOS 16 compatibility IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: routeoptimizer-ios16-ipa
+          path: build-ipa/RouteOptimizer-v1.4.1-iOS16.ipa
+          if-no-files-found: error

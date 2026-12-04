@@ -1,7 +1,9 @@
 import Foundation
 import UIKit
+#if canImport(MAMapKit) && canImport(AMapFoundationKit)
 import MAMapKit
 import AMapFoundationKit
+#endif
 
 /// 高德开放平台配置（两把 Key 各司其职）。
 ///
@@ -23,7 +25,17 @@ enum AMapConfig {
     /// 通过 ObjC 选择子直接调用：这几处方法名经 Swift 导入后存在多种写法
     /// （如 `sharedServices` 会被改写成 `shared()`），而工程在 Windows 上无法本地编译验证，
     /// 用 IMP 调用可以完全绕开命名歧义，运行效果与直接调用一致。
+    static var nativeMapAvailable: Bool {
+        #if canImport(MAMapKit) && canImport(AMapFoundationKit)
+        return !iosKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        #else
+        return false
+        #endif
+    }
+
     static func setupNativeSDK() {
+        #if canImport(MAMapKit) && canImport(AMapFoundationKit)
+        guard nativeMapAvailable else { return }
         // 1. 隐私合规（MAMapView 的类方法，SDK 8.1.0 起必须，否则地图不加载）
         typealias PrivacyShow = @convention(c) (AnyObject, Selector, Int, Int) -> Void
         typealias PrivacyAgree = @convention(c) (AnyObject, Selector, Int) -> Void
@@ -41,12 +53,14 @@ enum AMapConfig {
            let services = fn(AMapServices.self, NSSelectorFromString("sharedServices"))?.takeUnretainedValue() {
             services.apiKey = iosKey
         }
+        #endif
     }
 }
 
 // MARK: - ObjC 直接调用辅助
 
 /// 通过选择子取 IMP 后直接调用，用于绕开 Swift 导入命名歧义的 SDK 方法。
+#if canImport(MAMapKit) && canImport(AMapFoundationKit)
 enum ObjCCall {
     static func imp<T>(_ target: AnyObject, _ selector: String, as type: T.Type) -> T? {
         let sel = NSSelectorFromString(selector)
@@ -54,3 +68,4 @@ enum ObjCCall {
         return unsafeBitCast(target.method(for: sel), to: type)
     }
 }
+#endif

@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (tmp/f).write_text(s)
     (tmp/'Platform.swift').write_text('''import Foundation
     enum LocalSecrets { static let amapWebServiceKey=""; static let doubaoAPIKey="" }
-    enum AMapConfig { static let jsKey=""; static let securityJsCode="" }
+    enum AMapConfig { static let jsKey=""; static let securityJsCode=""; static let nativeMapAvailable=false }
     enum RoutePalette { static let plannedCount=8 }
     protocol ObservableObject {}
     @propertyWrapper struct Published<T> { var wrappedValue:T }

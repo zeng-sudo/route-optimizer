@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreLocation
+#if canImport(MAMapKit) && canImport(AMapFoundationKit)
 import MAMapKit
 
 // MARK: - 通过 IMP 直接调用的 SDK 方法
@@ -344,30 +345,38 @@ struct AMapNativeView: UIViewRepresentable {
     }
 }
 
-// MARK: - 地图容器：高德原生 SDK（主）/ 苹果地图（兜底）
+#endif
+
+// MARK: - 地图容器：兼容版不链接高德原生 SDK
 
 struct MapContainerView: View {
     @ObservedObject var vm: RouteViewModel
 
     var body: some View {
-        ZStack {
-            if vm.mapMode == .amap {
-                AMapNativeView(vm: vm)
-            } else {
-                AppleMapView(
-                    routes: vm.candidates,
-                    selectedId: vm.selectedId,
-                    fitToken: vm.fitToken,
-                    startName: vm.resolvedOrigin?.name ?? "起点",
-                    endName: vm.resolvedDestination?.name ?? "终点",
-                    waypoints: vm.resolvedWaypoints,
-                    drawPoints: vm.drawPoints,
-                    drawGaps: vm.drawGaps,
-                    drawMode: vm.drawMode,
-                    onTap: { id in vm.select(id) },
-                    onTapMap: { vm.addDrawPoint($0) }
-                )
-            }
+        #if canImport(MAMapKit) && canImport(AMapFoundationKit)
+        if vm.mapMode == .amap && AMapConfig.nativeMapAvailable {
+            AMapNativeView(vm: vm)
+        } else {
+            appleMap
         }
+        #else
+        appleMap
+        #endif
+    }
+
+    private var appleMap: some View {
+        AppleMapView(
+            routes: vm.candidates,
+            selectedId: vm.selectedId,
+            fitToken: vm.fitToken,
+            startName: vm.resolvedOrigin?.name ?? "起点",
+            endName: vm.resolvedDestination?.name ?? "终点",
+            waypoints: vm.resolvedWaypoints,
+            drawPoints: vm.drawPoints,
+            drawGaps: vm.drawGaps,
+            drawMode: vm.drawMode,
+            onTap: { id in vm.select(id) },
+            onTapMap: { vm.addDrawPoint($0) }
+        )
     }
 }
