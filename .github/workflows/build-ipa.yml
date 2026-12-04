@@ -42,9 +42,9 @@ jobs:
         with:
           workspace: RouteOptimizer.xcworkspace
           scheme: RouteOptimizer
-          version: 1.6.1
-          build-number: 11
-          ipa-name: RouteOptimizer-v1.6.1-full.ipa
+          version: 1.6.2
+          build-number: 12
+          ipa-name: RouteOptimizer-v1.6.2-full.ipa
           artifact-name: ""
 
       - name: Build IPA (lite)
@@ -53,9 +53,9 @@ jobs:
         with:
           project: RouteOptimizer.xcodeproj
           scheme: RouteOptimizer
-          version: 1.6.1
-          build-number: 11
-          ipa-name: RouteOptimizer-v1.6.1-lite.ipa
+          version: 1.6.2
+          build-number: 12
+          ipa-name: RouteOptimizer-v1.6.2-lite.ipa
           artifact-name: ""
 
       - name: Verify iOS compatibility
@@ -71,5 +71,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: routeoptimizer-${{ matrix.variant }}-ipa
-          path: build-ipa/RouteOptimizer-v1.6.1-${{ matrix.variant }}.ipa
+          path: build-ipa/RouteOptimizer-v1.6.2-${{ matrix.variant }}.ipa
           if-no-files-found: error

@@ -161,7 +161,7 @@ struct RootView: View {
             }
             .pickerStyle(SegmentedPickerStyle())
 
-            Text("点击地图添加节点，实时匹配道路并优化相邻段衔接；可加任意多个节点，最后点「完成」")
+            Text("点击地图实时匹配道路；点「完成」后进行二次优化，优先易行、少绕路并保留所有节点。")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .lineLimit(3)
@@ -190,7 +190,7 @@ struct RootView: View {
                 .disabled(vm.drawPoints.isEmpty)
 
                 Button { vm.endDraw() } label: {
-                    Text("完成")
+                    Text(vm.drawOptimizing ? "优化中…" : "完成")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
@@ -212,6 +212,7 @@ struct RootView: View {
     }
 
     private var drawStatus: String {
+        if vm.drawOptimizing { return "二次优化中…" }
         if vm.drawPending > 0 { return "匹配道路中…（\(vm.drawPending) 段）" }
         return "已点 \(vm.drawPoints.count) 处"
     }

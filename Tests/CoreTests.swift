@@ -88,6 +88,33 @@ let c=PlacePoint(name:"第四点",lng:121.3,lat:31)
 let tail=path("G312",[[121.1,31],[121.2,31],[121.3,31]],20000)
 let extended=try await SketchJunctionPlanner.extend(nodes:[a,via,b,c],travel:.driving,previous:nextMatch,earlier:firstMatch,fetch:{ _,_,v,_ in v.isEmpty ? [] : [tail] })
 check(extended.path.points.prefix(p.points.count).elementsEqual(p.points) && extended.stops.count==4,"preserve earlier road and all nodes")
+var nearLimit=p; nearLimit.distance=14999
+var atLimit=p; atLimit.distance=15000
+var tooLong=p; tooLong.distance=20000
+check(HybridPlanner.distanceFilter([tooLong,atLimit,nearLimit,p]).map(\.distance)==[14999,10000],"distance filter rejects equal or above 1.5x before ranking")
+check(HybridPlanner.distanceFilter([]).isEmpty && HybridPlanner.distanceFilter([p]).count==1,"distance filter handles empty and single routes")
+var hardRoad=direct
+hardRoad.steps[0].road="施工便道"
+hardRoad.steps[0].instruction="掉头进入匝道"
+check(SketchFinalOptimizer.difficulty(hardRoad,travel:.driving)>SketchFinalOptimizer.difficulty(direct,travel:.driving),"difficulty penalty for explicit rough road and U-turn")
+var longer=direct; longer.distance=31000; longer.duration=1800
+longer.points=[[121,31],[121.05,31.02],[121.1,31],[121.2,31]]
+longer.steps[0].points=longer.points
+let longMatch=SketchJunctionPlanner.Match(path:longer,stops:[a,via,b])
+let optimized=try await SketchFinalOptimizer.optimize(nodes:[a,via,b],original:longMatch,travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,v,_,_ in
+    guard v == [via] else { throw AppError("node omitted") }
+    return [direct]
+})
+check(optimized.changed && optimized.match.path.distance==20000 && optimized.match.stops.count==3,"finish optimization removes excessive detour and keeps all nodes")
+let unchanged=try await SketchFinalOptimizer.optimize(nodes:[a,via,b],original:longMatch,travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,_,_,_ in [] })
+check(!unchanged.changed && !unchanged.fetched,"preserve original when no alternative is returned")
+var tolled=direct; tolled.tolls=5
+let freeOptimized=try await SketchFinalOptimizer.optimize(nodes:[a,via,b],original:longMatch,travel:.driving,fee:1,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,_,_,_ in [tolled] })
+check(freeOptimized.match.path.tolls==0 && !freeOptimized.changed,"do not trade free route for toll road")
+var displaced=nextMatch; displaced.stops[1].lat += 0.003
+check(!SketchFinalOptimizer.preserves(displaced,nodes:[a,via,b],original:nextMatch),"do not move the drawn node far from original")
+let easy=try await SketchFinalOptimizer.optimize(nodes:[a,via,b],original:SketchJunctionPlanner.Match(path:hardRoad,stops:[a,via,b]),travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,_,_,_ in [direct] })
+check(SketchFinalOptimizer.difficulty(easy.match.path,travel:.driving)<SketchFinalOptimizer.difficulty(hardRoad,travel:.driving),"prefer easier route at comparable distance")
 print("All core checks passed (no network; platform APIs stubbed).")
 }
 }

@@ -39,6 +39,13 @@ enum HybridPlanner {
         return zip(x,y).allSatisfy { meters($0.0,$0.1) < 100 }
     }
 
+    /// Apply only after hard constraints and ordered waypoint checks. Equality is excluded.
+    static func distanceFilter(_ paths: [AMapPath]) -> [AMapPath] {
+        let valid = paths.filter { $0.distance > 0 }
+        guard let shortest = valid.map({$0.distance}).min() else { return [] }
+        return valid.filter { Double($0.distance) < 1.5 * Double(shortest) }
+    }
+
     static func roadMeters(_ path: AMapPath) -> [String: Int] {
         var result: [String: Int] = [:]
         for step in path.steps where step.distance > 0 {

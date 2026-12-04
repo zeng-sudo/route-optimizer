@@ -8,7 +8,7 @@ enum SketchJunctionPlanner {
     }
     typealias Fetch = (PlacePoint,PlacePoint,[PlacePoint],DrawTravel) async throws -> [AMapPath]
 
-    private static func projection(_ p:[Double], _ a:[Double], _ b:[Double]) -> (Double,[Double],Double) {
+    static func projection(_ p:[Double], _ a:[Double], _ b:[Double]) -> (Double,[Double],Double) {
         let scale=cos(p[1]*Double.pi/180)
         let x=(a[0]-p[0])*scale, y=a[1]-p[1]
         let dx=(b[0]-a[0])*scale, dy=b[1]-a[1]
