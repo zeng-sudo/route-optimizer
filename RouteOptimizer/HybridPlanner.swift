@@ -92,6 +92,7 @@ enum HybridPlanner {
         out.policy = 99
         out.distance += b.distance; out.duration += b.duration; out.tolls += b.tolls
         out.tollReported = a.tollReported && b.tollReported
+        out.routeWarning = [a.routeWarning,b.routeWarning].filter{!$0.isEmpty}.joined(separator:" ")
         out.restriction = max(a.restriction,b.restriction)
         out.segmentPreferencePenalty += b.segmentPreferencePenalty
         out.steps += b.steps

@@ -105,6 +105,12 @@ final class RouteViewModel: ObservableObject {
     @Published var drawTravel: DrawTravel = .driving
     /// 用户点下的节点（按顺序）
     @Published private(set) var drawPoints: [PlacePoint] = []
+    var displayDrawPoints: [PlacePoint] {
+        var points=drawPoints
+        guard points.count>=2,let match=drawHistory[points.count],match.stops.count==points.count else { return points }
+        points[0]=match.stops[0]; points[points.count-1]=match.stops[points.count-1]
+        return points
+    }
     /// 还没匹配到道路的相邻节点对（先用直线预览）
     @Published private(set) var drawGaps: [[PlacePoint]] = []
     /// 正在匹配道路的段数
@@ -575,6 +581,7 @@ final class RouteViewModel: ObservableObject {
         c.isUserDrawn=true; c.nodeCount=n
         c.aiReason=drawOptimizationNote
         c.navigationStops=m.stops
+        if drawTravel == .driving && finalizedDrawing { c.navigationStops=NearbyRoadRepair.navigationControls(match:m) }
         c.navigationTravel=drawTravel
         c.navigationPolicy = !selectedRoads.contains("highway") ? (activePolicy == 1 ? 16 : 13) : (activePolicy == 1 || activePolicy == 14 ? 14 : (avoidCongestion ? 12 : 10))
         candidates.append(c)
@@ -614,7 +621,7 @@ final class RouteViewModel: ObservableObject {
         drawTask?.cancel(); drawRevision += 1
         let revision=drawRevision
         drawPending=1; drawOptimizing=true; finalizedDrawing=false
-        statusMessage="正在二次优化：检查绕行、掉头及道路转换…"
+        statusMessage="正在修正起终点并检查会车困难路段…"
         drawTask=Task { @MainActor [self] in
             defer { if revision == drawRevision { drawPending=0; drawOptimizing=false; drawTask=nil } }
             do {
@@ -628,6 +635,11 @@ final class RouteViewModel: ObservableObject {
                 } else {
                     drawOptimizationNote=result.fetched ? "已复核候选，保留原路线" : "未取得额外可用候选，保留已匹配原路线"
                 }
+                if result.endpointShift.count==2 {
+                    drawOptimizationNote += "；起点修正约\(result.endpointShift[0])米，终点约\(result.endpointShift[1])米"
+                }
+                if result.avoidedWarnings>0 { drawOptimizationNote += "；已减少\(result.avoidedWarnings)处已识别难行提示" }
+                if result.remainingWarnings>0 { drawOptimizationNote += "；仍有\(result.remainingWarnings)处难行提示，请核对后出发" }
                 refreshDrawRoute()
                 drawMode=false; selectedId=Self.drawnRouteId; fitToken += 1
                 statusMessage=drawOptimizationNote+"。高德 App 将重新算路"

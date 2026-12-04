@@ -203,6 +203,7 @@ struct AMapStep: Equatable {
     var points: [[Double]] // [lng, lat]
     var congestedDistance: Int? = nil
     var assistantAction: String = ""
+    var roadWarning: String = ""
 }
 
 struct AMapPath: Equatable {
@@ -216,6 +217,7 @@ struct AMapPath: Equatable {
     var points: [[Double]] // 全程 [lng, lat]
     var segmentPreferencePenalty: Double = 0
     var tollReported: Bool = true
+    var routeWarning: String = ""
 }
 
 // MARK: - 候选路线

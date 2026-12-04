@@ -8,12 +8,16 @@ enum SketchFinalOptimizer {
         var match: Match
         var changed: Bool
         var fetched: Bool
+        var avoidedWarnings: Int = 0
+        var remainingWarnings: Int = 0
+        var endpointShift: [Int] = []
     }
 
     // Road names and navigation instructions are indicators, not measured road width or condition.
     static func difficulty(_ path:AMapPath, travel:DrawTravel) -> Double {
         var result=0.0
         var lastRoad=""
+        if travel == .driving { result += Double(NearbyRoadRepair.warningCount(path))*20 }
         for step in path.steps {
             let road=step.road
             let action=step.instruction+" "+step.assistantAction
@@ -38,7 +42,7 @@ enum SketchFinalOptimizer {
             + Double(p.distance)/1000*0.7 + difficulty(p,travel:travel)
     }
 
-    private static func eligible(_ p:AMapPath,travel:DrawTravel,fee:Int,roads:Set<String>) -> Bool {
+    static func eligible(_ p:AMapPath,travel:DrawTravel,fee:Int,roads:Set<String>) -> Bool {
         HybridPlanner.allowed(p,avoid:travel == .driving && !roads.contains("highway"),free:travel == .driving && fee == 1) && p.restriction == 0
     }
 
@@ -55,6 +59,8 @@ enum SketchFinalOptimizer {
     }
 
     static func optimize(nodes:[PlacePoint],original:Match,travel:DrawTravel,fee:Int,roads:Set<String>,congestion:Bool,
+        repair: Bool = true,
+        repairFetch: @escaping NearbyRoadRepair.Fetch = { a,b,v,p,polygon in try await AMapService.driving(origin:a,destination:b,waypoints:v,policy:p,avoidPolygons:polygon) },
         fetch:@escaping Fetch = { a,b,v,t,p in
             if t == .driving { return try await AMapService.driving(origin:a,destination:b,waypoints:v,policy:p) }
             return try await AMapService.segmentCandidates(from:a,to:b,travel:t)
@@ -68,6 +74,7 @@ enum SketchFinalOptimizer {
             if !ids.contains(id) { ids.append(id) }
         }
         // Eight intermediate controls per request; preserve ordered nodes across overlapping windows.
+        let corrected = NearbyRoadRepair.correctedEndpoints(nodes:nodes,matched:original)
         let capacity=travel == .driving ? 10 : 2
         var beam:[Match]=[]
         var start=0
@@ -76,12 +83,13 @@ enum SketchFinalOptimizer {
             try Task.checkCancellation()
             let end=min(nodes.count-1,start+capacity-1)
             let window=Array(nodes[start...end])
+            let requestWindow=Array(corrected[start...end])
             let prefixes:[Match?]=start==0 ? [nil] : beam.map{Optional($0)}
             var next:[Match]=[]
             for prefix in prefixes {
-                var from=window[0]
+                var from=requestWindow[0]
                 if let last=prefix?.path.points.last { from.lng=last[0]; from.lat=last[1] }
-                let to=window[window.count-1], vias=Array(window.dropFirst().dropLast())
+                let to=requestWindow[requestWindow.count-1], vias=Array(requestWindow.dropFirst().dropLast())
                 let paths=await withTaskGroup(of:[AMapPath].self) { group in
                     for id in ids { group.addTask { (try? await fetch(from,to,vias,travel,id)) ?? [] } }
                     var out:[AMapPath]=[]
@@ -128,6 +136,13 @@ enum SketchFinalOptimizer {
         guard let best=acceptable.min(by:{ score($0.path,fee:fee,roads:roads,congestion:congestion,travel:travel)<score($1.path,fee:fee,roads:roads,congestion:congestion,travel:travel) }) else {
             throw AppError("无符合距离上限的连续路线")
         }
-        return Result(match:best,changed:best.path.points != original.path.points,fetched:fetched)
+        var final=best
+        if repair && travel == .driving && NearbyRoadRepair.warningCount(best.path)>0 {
+            final=try await NearbyRoadRepair.repair(match:best,nodes:nodes,original:original,fee:fee,roads:roads,congestion:congestion,minimumDistance:shortest,fetch:repairFetch)
+        }
+        let before=NearbyRoadRepair.warningCount(original.path)
+        let after=NearbyRoadRepair.warningCount(final.path)
+        let shifts=[0,nodes.count-1].map { Int(HybridPlanner.meters(HybridPlanner.coordinate(nodes[$0]),HybridPlanner.coordinate(final.stops[$0])).rounded()) }
+        return Result(match:final,changed:final.path.points != original.path.points,fetched:fetched,avoidedWarnings:max(0,before-after),remainingWarnings:after,endpointShift:shifts)
     }
 }

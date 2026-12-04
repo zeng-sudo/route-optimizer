@@ -149,7 +149,7 @@ enum AMapService {
 
     /// v3 策略：10 默认 / 12 避堵 / 13 不走高速 / 14 避收费 / 15 不走高速+避堵 / 16 不走高速+避收费 / 19 高速优先
     static func driving(origin: PlacePoint, destination: PlacePoint,
-                        waypoints: [PlacePoint], policy: Int) async throws -> [AMapPath] {
+                        waypoints: [PlacePoint], policy: Int, avoidPolygons: String = "") async throws -> [AMapPath] {
         var params = [
             "origin": fmt(origin),
             "destination": fmt(destination),
@@ -160,6 +160,7 @@ enum AMapService {
         if !waypoints.isEmpty {
             params["waypoints"] = waypoints.map { fmt($0) }.joined(separator: ";")
         }
+        if !avoidPolygons.isEmpty { params["avoidpolygons"] = avoidPolygons }
         let obj = try await request("/v3/direction/driving", params)
         let route = obj["route"] as? [String: Any] ?? [:]
         let paths = route["paths"] as? [[String: Any]] ?? []
@@ -199,7 +200,17 @@ enum AMapService {
         String(format: "%.6f,%.6f", p.lng, p.lat)
     }
 
-    private static func parsePath(_ p: [String: Any], policy: Int, index: Int) -> AMapPath {
+    /// Preserve explicit warnings when returned; do not assume App-only alerts are in the REST response.
+    static func warningText(_ value: Any?) -> String {
+        if let s=value as? String { return s }
+        if let list=value as? [Any] { return list.map { warningText($0) }.joined(separator:" ") }
+        if let dict=value as? [String:Any] { return dict.keys.sorted().map { warningText(dict[$0]) }.joined(separator:" ") }
+        return ""
+    }
+    static func roadWarnings(_ obj:[String:Any]) -> String {
+        ["warning","warnings","risk","risks","road_warning","road_warnings","road_status","road_type","roadtype","navi","navigation","action","assistant_action","instruction","description","tips"].map { warningText(obj[$0]) }.filter{!$0.isEmpty}.joined(separator:" ")
+    }
+    static func parsePath(_ p: [String: Any], policy: Int, index: Int) -> AMapPath {
         var steps: [AMapStep] = []
         var points: [[Double]] = []
         for s in p["steps"] as? [[String: Any]] ?? [] {
@@ -220,7 +231,8 @@ enum AMapService {
                 tollDistance: Int(dbl(s["toll_distance"])),
                 points: stepPoints,
                 congestedDistance: (s["tmcs"] as? [[String:Any]]).map { $0.filter { ["拥堵","严重拥堵"].contains(str($0["status"])) }.reduce(0) { $0 + Int(dbl($1["distance"])) } },
-                assistantAction: str(s["assistant_action"])
+                assistantAction: str(s["assistant_action"]),
+                roadWarning: roadWarnings(s)
             ))
         }
         return AMapPath(
@@ -232,7 +244,8 @@ enum AMapService {
             restriction: Int(dbl(p["restriction"])),
             steps: steps,
             points: points,
-            tollReported: Double(str(p["tolls"])).map { $0.isFinite && $0 >= 0 } ?? false
+            tollReported: Double(str(p["tolls"])).map { $0.isFinite && $0 >= 0 } ?? false,
+            routeWarning: roadWarnings(p)
         )
     }
 }

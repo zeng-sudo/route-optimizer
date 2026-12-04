@@ -212,7 +212,7 @@ struct RootView: View {
     }
 
     private var drawStatus: String {
-        if vm.drawOptimizing { return "二次优化中…" }
+        if vm.drawOptimizing { return "起终点及难行路段优化中…" }
         if vm.drawPending > 0 { return "匹配道路中…（\(vm.drawPending) 段）" }
         return "已点 \(vm.drawPoints.count) 处"
     }

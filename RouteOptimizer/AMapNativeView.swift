@@ -88,7 +88,7 @@ struct AMapNativeView: UIViewRepresentable {
             startName: vm.resolvedOrigin?.name ?? "起点",
             endName: vm.resolvedDestination?.name ?? "终点",
             waypoints: vm.resolvedWaypoints,
-            drawPoints: vm.drawPoints,
+            drawPoints: vm.displayDrawPoints,
             drawGaps: vm.drawGaps,
             drawMode: vm.drawMode,
             fitToken: vm.fitToken
@@ -372,7 +372,7 @@ struct MapContainerView: View {
             startName: vm.resolvedOrigin?.name ?? "起点",
             endName: vm.resolvedDestination?.name ?? "终点",
             waypoints: vm.resolvedWaypoints,
-            drawPoints: vm.drawPoints,
+            drawPoints: vm.displayDrawPoints,
             drawGaps: vm.drawGaps,
             drawMode: vm.drawMode,
             onTap: { id in vm.select(id) },

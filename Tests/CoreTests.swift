@@ -115,6 +115,37 @@ var displaced=nextMatch; displaced.stops[1].lat += 0.003
 check(!SketchFinalOptimizer.preserves(displaced,nodes:[a,via,b],original:nextMatch),"do not move the drawn node far from original")
 let easy=try await SketchFinalOptimizer.optimize(nodes:[a,via,b],original:SketchJunctionPlanner.Match(path:hardRoad,stops:[a,via,b]),travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,_,_,_ in [direct] })
 check(SketchFinalOptimizer.difficulty(easy.match.path,travel:.driving)<SketchFinalOptimizer.difficulty(hardRoad,travel:.driving),"prefer easier route at comparable distance")
+let rawStart=PlacePoint(name:"偏离起点",lng:121,lat:31.0003)
+let rawEnd=PlacePoint(name:"偏离终点",lng:121.2,lat:31.0004)
+let corrected=NearbyRoadRepair.correctedEndpoints(nodes:[rawStart,via,rawEnd],matched:nextMatch)
+check(corrected[0].lat==31 && corrected[2].lat==31 && corrected[1]==via,"snap only endpoints to actual road geometry")
+check(NearbyRoadRepair.hasWarning("前方会车困难") && !NearbyRoadRepair.hasWarning("正常通行"),"explicit passing-difficulty warning")
+let parsedWarning=AMapService.roadWarnings(["warnings":[["description":"会车困难"]]])
+check(parsedWarning.contains("会车困难"),"nested warning payload preserved")
+var warned=direct
+warned.steps[0].roadWarning="会车困难"
+check(NearbyRoadRepair.warningCount(warned)==1,"road warning recognized")
+let warningOnly=AMapPath(policy:10,index:0,distance:10000,duration:600,tolls:0,restriction:0,steps:p.steps,points:p.points,routeWarning:"会车困难")
+check(NearbyRoadRepair.warningCount(warningOnly)==1,"route-level warning retained")
+let la=PlacePoint(name:"起",lng:121,lat:31)
+let lb=PlacePoint(name:"终",lng:121.01,lat:31)
+let lp1=[121.0,31.0], lp2=[121.003,31.0], lp3=[121.004,31.0], lp4=[121.005,31.0], lp5=[121.007,31.0], lp6=[121.01,31.0]
+let s1=AMapStep(instruction:"直行",road:"主路",distance:300,duration:30,tolls:0,tollDistance:0,points:[lp1,lp2])
+let s2=AMapStep(instruction:"会车困难",road:"支路",distance:200,duration:60,tolls:0,tollDistance:0,points:[lp2,lp3,lp4])
+let s3=AMapStep(instruction:"直行",road:"主路",distance:500,duration:50,tolls:0,tollDistance:0,points:[lp4,lp5,lp6])
+let riskPath=AMapPath(policy:10,index:0,distance:1000,duration:140,tolls:0,restriction:0,steps:[s1,s2,s3],points:[lp1,lp2,lp3,lp4,lp5,lp6])
+let safePoints=[lp1,lp2,[121.003,31.001],[121.005,31.001],lp4,lp5,lp6]
+let safePath=AMapPath(policy:10,index:0,distance:1150,duration:120,tolls:0,restriction:0,steps:[AMapStep(instruction:"直行",road:"主路",distance:1150,duration:120,tolls:0,tollDistance:0,points:safePoints)],points:safePoints)
+let riskMatch=SketchJunctionPlanner.Match(path:riskPath,stops:[la,lb])
+let zones=NearbyRoadRepair.zones(riskPath)
+check(zones.count==1 && zones[0].touches(riskPath) && !zones[0].touches(safePath),"local avoidance checks actual geometry")
+let repaired=try await NearbyRoadRepair.repair(match:riskMatch,nodes:[la,lb],original:riskMatch,fee:10,roads:Set(RoadStrategy.keys),congestion:false,minimumDistance:1000,fetch:{ _,_,_,_,polygon in
+    guard !polygon.isEmpty else { throw AppError("avoidance missing") }
+    return [safePath]
+})
+check(repaired.path.points==safePoints && NearbyRoadRepair.warningCount(repaired.path)==0,"targeted local reroute reduces passing difficulty")
+let notRepaired=try await NearbyRoadRepair.repair(match:riskMatch,nodes:[la,lb],original:riskMatch,fee:10,roads:Set(RoadStrategy.keys),congestion:false,minimumDistance:1000,fetch:{ _,_,_,_,_ in [riskPath] })
+check(notRepaired.path==riskPath,"reject candidate which still crosses avoidance zone")
 print("All core checks passed (no network; platform APIs stubbed).")
 }
 }
