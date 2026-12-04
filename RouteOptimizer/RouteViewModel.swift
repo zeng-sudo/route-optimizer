@@ -230,7 +230,8 @@ final class RouteViewModel: ObservableObject {
         if avoidHighway && explicitMixed && (initialPolicy == 19 || mixedPlan.contains { ($0["policy"] as? Int) == 19 || ($0["roadKind"] as? String) == "highway" }) {
             throw AppError("全程不走高速与分段高速要求冲突，请修改描述")
         }
-        let ranking = [selected] + (requireFree ? [16] : [])
+        var ranking: [Int] = [selected]
+        if requireFree { ranking.append(16) }
         let ids = RoutePolicy.requests(selected,avoid:avoidHighway,free:requireFree)
         statusMessage = "正在搜索多种道路走廊…"
         let basePaths = await withTaskGroup(of: [AMapPath].self) { group in
