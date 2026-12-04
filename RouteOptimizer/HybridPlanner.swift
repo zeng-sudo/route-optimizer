@@ -42,14 +42,16 @@ enum HybridPlanner {
     static func roadMeters(_ path: AMapPath) -> [String: Int] {
         var result: [String: Int] = [:]
         for step in path.steps where step.distance > 0 {
-            result[RoadClassifier.classify(step.road, tollDistance: step.tollDistance), default: 0] += step.distance
+            result[RoadClassifier.classifyStep(step), default: 0] += step.distance
         }
         return result
     }
 
-    static func allowed(_ path: AMapPath, avoid: Bool) -> Bool {
+    static func allowed(_ path: AMapPath, avoid: Bool, free: Bool = false) -> Bool {
         guard path.points.count >= 2, path.distance > 0, path.duration > 0, !path.steps.isEmpty else { return false }
-        return !avoid || ((roadMeters(path)["highway"] ?? 0) == 0 && !path.steps.contains { $0.instruction.contains("进入高速") })
+        if free && (!path.tollReported || path.tolls > 0 || path.steps.contains { $0.tolls > 0 || $0.tollDistance > 0 }) { return false }
+        if avoid && ((roadMeters(path)["highway"] ?? 0) > 0 || path.steps.contains { RoadClassifier.classifyStep($0) == "highway" }) { return false }
+        return true
     }
 
     /// 目标函数单位为分钟：耗时 + 里程/收费/道路偏好惩罚。无用户偏好时不虚构道路配比。
@@ -60,7 +62,12 @@ enum HybridPlanner {
         let highway = Double(roads["highway"] ?? 0) / 1000
         let costWeight = policies.contains(14) || policies.contains(16) ? 1.5 : 0.35
         var score = Double(path.duration) / 60 + km * 0.30 + Double(path.tolls) * costWeight
-        if policies.contains(19) { score -= min(highway * 0.18, km * 0.18) }
+        if policies.contains(19) { score += (km - highway) * 0.9; score -= min(highway * 0.3, km * 0.3) }
+        if policies.contains(12) {
+            let known = path.steps.compactMap { $0.congestedDistance }
+            if !known.isEmpty { score += Double(known.reduce(0,+)) / 1000 * 3 }
+            else if ![12,15,17,18,20].contains(path.policy) { score += 8 }
+        }
         if policies.contains(13) || policies.contains(15) { score += highway * 0.6 }
         if !preferences.isEmpty {
             let sum = Double(max(1, preferences.values.reduce(0,+)))
@@ -77,6 +84,7 @@ enum HybridPlanner {
         var out = a
         out.policy = 99
         out.distance += b.distance; out.duration += b.duration; out.tolls += b.tolls
+        out.tollReported = a.tollReported && b.tollReported
         out.restriction = max(a.restriction,b.restriction)
         out.segmentPreferencePenalty += b.segmentPreferencePenalty
         out.steps += b.steps
@@ -112,7 +120,7 @@ enum HybridPlanner {
         // 优先取各主要道路转换处的路段内部坐标，再补均匀采样。
         var previous = ""
         for step in path.steps where step.distance >= 1500 {
-            let kind = RoadClassifier.classify(step.road, tollDistance: step.tollDistance)
+            let kind = RoadClassifier.classifyStep(step)
             if kind != previous, step.points.count >= 3, kind != "unknown" {
                 let p = step.points[step.points.count/2]
                 candidates.append((nearest(p), PlacePoint(name: step.road.isEmpty ? "路线控制点" : step.road, lng:p[0], lat:p[1])))
@@ -131,7 +139,7 @@ enum HybridPlanner {
     }
 
     /// 每段同时查询多个策略，保留有限 beam，真实路段拼接失败即丢弃。
-    static func search(stops: [PlacePoint], segmentPolicies: [[Int]], segmentKinds: [String] = [], preferences: [String:Int], avoid: Bool, baseline: Int, rankingPolicies: [Int], fetch: @escaping (PlacePoint,PlacePoint,Int) async throws -> [AMapPath] = { a,b,p in try await AMapService.driving(origin:a,destination:b,waypoints:[],policy:p) }) async throws -> [AMapPath] {
+    static func search(stops: [PlacePoint], segmentPolicies: [[Int]], segmentKinds: [String] = [], preferences: [String:Int], avoid: Bool, baseline: Int, rankingPolicies: [Int], free: Bool = false, fetch: @escaping (PlacePoint,PlacePoint,Int) async throws -> [AMapPath] = { a,b,p in try await AMapService.driving(origin:a,destination:b,waypoints:[],policy:p) }) async throws -> [AMapPath] {
         guard stops.count >= 2, segmentPolicies.count == stops.count-1 else { return [] }
         var beam: [AMapPath] = []
         for i in 0..<(stops.count-1) {
@@ -144,7 +152,7 @@ enum HybridPlanner {
                 return out
             }
             let valid = paths.filter { p in
-                guard allowed(p,avoid:avoid || Set(ids).isSubset(of: [13,15,16])), let first = p.points.first, let last = p.points.last else { return false }
+                guard allowed(p,avoid:avoid || Set(ids).isSubset(of: [13,15,16,18]),free:free), let first = p.points.first, let last = p.points.last else { return false }
                 if ids == [19] && (roadMeters(p)["highway"] ?? 0) == 0 { return false }
                 return meters(first,coordinate(a)) <= 350 && meters(last,coordinate(b)) <= 350
             }

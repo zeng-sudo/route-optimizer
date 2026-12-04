@@ -461,12 +461,12 @@ struct RootView: View {
     private var policySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("路线策略").font(.subheadline.weight(.bold))
-            Text("多选：禁高速为约束，其他策略用于生成候选和综合评分").font(.caption).foregroundColor(.secondary)
+            Text("单选主策略；已有路线时切换自动重新算路").font(.caption).foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(vm.policies.indices, id: \.self) { i in
                     Button {
-                        vm.policies[i].isOn.toggle()
+                        vm.choosePolicy(vm.policies[i].id)
                     } label: {
                         Text(vm.policies[i].label)
                             .font(.footnote)
@@ -477,6 +477,7 @@ struct RootView: View {
                             .foregroundColor(vm.policies[i].isOn ? .white : .primary)
                             .cornerRadius(18)
                     }
+                    .disabled(vm.isPlanning || vm.isCalculating || vm.drawMode)
                 }
             }
         }

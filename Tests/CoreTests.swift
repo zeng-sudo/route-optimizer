@@ -42,6 +42,27 @@ let hybrid = try await HybridPlanner.search(stops:[a,via,b],segmentPolicies:[[13
 check(hybrid.count==1 && HybridPlanner.roadMeters(hybrid[0])["national"]==10000 && HybridPlanner.roadMeters(hybrid[0])["highway"]==10000,"mock explicit mixed search")
 let impossible = try await HybridPlanner.search(stops:[a,via,b],segmentPolicies:[[13],[19]],preferences:[:],avoid:true,baseline:20000,rankingPolicies:[13],fetch:{ _,_,policy in policy == 13 ? [p] : [q] })
 check(impossible.isEmpty,"no fallback to forbidden highway")
+check(RoutePolicy.all.map(\.id)==[10,19,13,12],"exactly four strategies")
+check(RoutePolicy.selection(13).filter(\.isOn).map(\.id)==[13],"exclusive strategy")
+check(RoutePolicy.explicit("从荣润湖畔玲珑府到张江科学家公寓，不走高速")==13,"Chinese no-highway intent")
+let local=RoutePolicy.endpoints("从荣润湖畔玲珑府到张江科学家公寓，不走高速")
+check(local?.0=="荣润湖畔玲珑府" && local?.1=="张江科学家公寓","Chinese endpoints")
+check(RoutePolicy.requests(13,avoid:true,free:true)==[16,18,13,1],"free no-highway request set")
+check(RoutePolicy.requests(19,avoid:false,free:false)==[19,20],"highway request set")
+check(RoadClassifier.classify("S2",tollDistance:0)=="highway","Shanghai S2 expressway")
+var unnamed=p
+unnamed.steps[0].road=""
+unnamed.steps[0].assistantAction="进入高速"
+check(!HybridPlanner.allowed(unnamed,avoid:true),"assistant action prohibits unnamed highway")
+var paid=p; paid.tolls=1
+check(!HybridPlanner.allowed(paid,avoid:true,free:true),"reject paid ordinary road")
+var paidStep=p; paidStep.steps[0].tollDistance=20
+check(!HybridPlanner.allowed(paidStep,avoid:true,free:true),"reject paid segment")
+check(HybridPlanner.allowed(p,avoid:true,free:true),"allow free ordinary road")
+var unreported=p; unreported.tollReported=false
+check(!HybridPlanner.allowed(unreported,avoid:true,free:true),"missing toll evidence cannot pass free constraint")
+let noFeeMixed=try await HybridPlanner.search(stops:[a,via,b],segmentPolicies:[[13],[19]],preferences:[:],avoid:true,baseline:20000,rankingPolicies:[13],free:true,fetch:{ _,_,policy in policy==13 ? [p] : [q] })
+check(noFeeMixed.isEmpty,"no forbidden mixed fallback")
 print("All core checks passed (no network; platform APIs stubbed).")
 }
 }

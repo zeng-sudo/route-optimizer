@@ -216,9 +216,11 @@ enum AMapService {
                 road: str(s["road"]),
                 distance: Int(dbl(s["distance"])),
                 duration: Int(dbl(s["duration"])),
-                tolls: Int(dbl(s["tolls"])),
+                tolls: Int(ceil(max(0,dbl(s["tolls"])))),
                 tollDistance: Int(dbl(s["toll_distance"])),
-                points: stepPoints
+                points: stepPoints,
+                congestedDistance: (s["tmcs"] as? [[String:Any]]).map { $0.filter { ["拥堵","严重拥堵"].contains(str($0["status"])) }.reduce(0) { $0 + Int(dbl($1["distance"])) } },
+                assistantAction: str(s["assistant_action"])
             ))
         }
         return AMapPath(
@@ -226,10 +228,11 @@ enum AMapService {
             index: index,
             distance: Int(dbl(p["distance"])),
             duration: Int(dbl(p["duration"])),
-            tolls: Int(dbl(p["tolls"])),
+            tolls: Int(ceil(max(0,dbl(p["tolls"])))),
             restriction: Int(dbl(p["restriction"])),
             steps: steps,
-            points: points
+            points: points,
+            tollReported: Double(str(p["tolls"])).map { $0.isFinite && $0 >= 0 } ?? false
         )
     }
 }
@@ -248,8 +251,15 @@ enum RoadClassifier {
         if matches(n, #"(^|[^A-Za-z0-9])S\d{3}([^0-9]|$)"#) || n.contains("省道") { return "provincial" }
         if matches(n, #"(^|[^A-Za-z0-9])[XY]\d{2,4}([^0-9]|$)"#) || n.contains("县道") || n.contains("乡道") { return "county" }
         // 收费桥隧不是高速，未命名路段不能据此判定。
-        if matches(n, #"^S\d{1,2}([^0-9]|$)"#) { return "unknown" }
+        if matches(n, #"^S(\d{1,2}|\d{4})([^0-9]|$)"#) { return "highway" }
         return "other"
+    }
+
+    static func classifyStep(_ step: AMapStep) -> String {
+        let category = classify(step.road, tollDistance: step.tollDistance)
+        let action = step.assistantAction + " " + step.instruction
+        if category == "highway" || ["进入高速","驶入高速","上高速","进入高速公路"].contains(where: { action.contains($0) }) { return "highway" }
+        return category
     }
 
     private static func matches(_ s: String, _ pattern: String) -> Bool {
@@ -263,7 +273,7 @@ enum RoadClassifier {
         var roads: [String] = []
         for step in steps {
             let d = max(0, step.distance)
-            let cat = classify(step.road, tollDistance: step.tollDistance)
+            let cat = classifyStep(step)
             totals[cat, default: 0] += d
             sum += d
             let road = step.road.trimmingCharacters(in: .whitespaces)

@@ -4,26 +4,58 @@ import SwiftUI
 
 // MARK: - 路线策略
 
-/// 路线策略（用户可多选）。已按需求合并：
-/// - 时间优先 + 高速优先 → 合并为「高速优先」
-/// - 少走高速（不走高速+少收费）→ 改为「少走高速、避免拥堵」
+/// Four mutually exclusive primary strategies. Internal request strategies remain separate.
 struct RoutePolicy: Identifiable, Equatable {
-    let id: Int          // 对应高德策略值
+    let id: Int
     let label: String
     var isOn: Bool = false
 
     static let all: [RoutePolicy] = [
         RoutePolicy(id: 10, label: "高德默认", isOn: true),
-        RoutePolicy(id: 19, label: "高速优先"),
-        RoutePolicy(id: 13, label: "不走高速"),
-        RoutePolicy(id: 15, label: "不走高速、避免拥堵"),
-        RoutePolicy(id: 16, label: "不走高速、避免收费"),
-        RoutePolicy(id: 14, label: "避免收费"),
+        RoutePolicy(id: 19, label: "高速优先（收费）"),
+        RoutePolicy(id: 13, label: "不走高速（免费）"),
         RoutePolicy(id: 12, label: "避免拥堵")
     ]
 
     static func policyName(_ id: Int) -> String {
-        id == 99 ? "智能混合" : (all.first(where: { $0.id == id })?.label ?? "策略 \(id)")
+        if id == 99 { return "智能混合" }
+        if [1,13,14,15,16,18].contains(id) { return "普通道路候选" }
+        return all.first(where: { $0.id == id })?.label ?? "策略 \(id)"
+    }
+    static func selection(_ id: Int) -> [RoutePolicy] {
+        all.map { var p = $0; p.isOn = p.id == id; return p }
+    }
+    static func noHighway(_ text: String) -> Bool {
+        let t = text.replacingOccurrences(of: " ", with: "")
+        return ["不走高速","不上高速","不要走高速","别走高速","别上高速","禁止高速","避开高速","不要上高速","不走收费高速","全程地面","全程普通道路","全程不走高速","不允许走高速"].contains { t.contains($0) }
+    }
+    static func free(_ text: String) -> Bool {
+        ["免费","零过路费","不收费","不要收费","不走收费","不花过路费","不付过路费","零收费"].contains { text.contains($0) }
+    }
+    static func explicit(_ text: String) -> Int? {
+        if noHighway(text) || free(text) { return 13 }
+        if ["高速优先","尽量走高速","全程高速","优先走高速"].contains(where: { text.contains($0) }) { return 19 }
+        if ["避免拥堵","避开拥堵","躲避拥堵","避堵","不堵车"].contains(where: { text.contains($0) }) { return 12 }
+        return nil
+    }
+    static func endpoints(_ text: String) -> (String,String)? {
+        let pattern = #"从\s*([^，。；,;\n]+?)\s*(?:到|前往|去)\s*([^，。；,;\n]+?)(?=不走高速|不上高速|别走高速|避免拥堵|高速优先|[，。；,;\n]|$)"#
+        guard let re = try? NSRegularExpression(pattern:pattern),
+              let m = re.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),
+              let a = Range(m.range(at:1),in:text), let b = Range(m.range(at:2),in:text) else { return nil }
+        let o = String(text[a]).trimmingCharacters(in:.whitespacesAndNewlines)
+        let d = String(text[b]).trimmingCharacters(in:.whitespacesAndNewlines)
+        return o.isEmpty || d.isEmpty ? nil : (o,d)
+    }
+    static func requests(_ id: Int, avoid: Bool, free: Bool) -> [Int] {
+        if avoid && free { return [16,18,13,1] }
+        if avoid { return [13,15,16,18] }
+        if free { return [1,14,17] }
+        switch id {
+        case 19: return [19,20]
+        case 12: return [12,17,20]
+        default: return [10,12,13,19]
+        }
     }
 }
 
@@ -136,6 +168,8 @@ struct AMapStep: Equatable {
     var tolls: Int         // 元
     var tollDistance: Int  // 收费路段里程（米）
     var points: [[Double]] // [lng, lat]
+    var congestedDistance: Int? = nil
+    var assistantAction: String = ""
 }
 
 struct AMapPath: Equatable {
@@ -148,6 +182,7 @@ struct AMapPath: Equatable {
     var steps: [AMapStep]
     var points: [[Double]] // 全程 [lng, lat]
     var segmentPreferencePenalty: Double = 0
+    var tollReported: Bool = true
 }
 
 // MARK: - 候选路线

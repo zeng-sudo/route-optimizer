@@ -2,7 +2,7 @@ import Foundation
 
 /// Runtime credentials are kept in the application sandbox, never in source or CI artifacts.
 enum RuntimeCredentials {
-    static let keys = ["amapIOSKey", "amapWebServiceKey", "amapJSKey", "amapSecurityCode", "doubaoAPIKey"]
+    static let keys = ["amapIOSKey", "amapWebServiceKey", "amapJSKey", "amapSecurityCode", "doubaoAPIKey", "openAIKey", "openAIModel"]
 
     private static func fileURL() throws -> URL {
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
