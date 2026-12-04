@@ -19,6 +19,12 @@ final class RouteViewModel: ObservableObject {
     @Published var roadShares: [RoadShare] = RoadShare.categories
     @Published var roadSharesSource = ""
     var avoidHighway = false
+    private var mixedPlan: [[String: Any]] = []
+    private var initialPolicy = 10
+    private var initialRoadKind = "any"
+    private var parsedPolicyIds: [Int] = []
+    private var completedInput: [String] = []
+    private var preferredShares: [String:Int] = [:]
 
     // MARK: - 结果状态
 
@@ -82,23 +88,30 @@ final class RouteViewModel: ObservableObject {
             statusMessage = "请先输入路线描述，或填写起点和终点"
             return
         }
-        guard !isPlanning else { return }
+        guard !isPlanning, !isCalculating, !drawMode else { return }
 
         isPlanning = true
+        candidates = []; selectedId = nil; aiPlan = nil
+        mixedPlan = []; preferredShares = [:]; avoidHighway = false; initialPolicy = 10; initialRoadKind = "any"; parsedPolicyIds = []
         statusMessage = "AI 智能规划中…"
         let selectedPolicies = policies.filter { $0.isOn }.map { $0.id }
         let oText = originText
         let dText = destinationText
+        let viaText = waypoints
 
         Task { @MainActor [self] in
             defer { isPlanning = false }
             do {
+                if desc.isEmpty {
+                    _ = try await planRoutes(useAIRecommend: false)
+                    return
+                }
                 let parsed = try await DoubaoClient.parse(
-                    text: desc, currentOrigin: oText, currentDestination: dText, policies: selectedPolicies
+                    text: desc, currentOrigin: oText, currentDestination: dText, policies: selectedPolicies, currentWaypoints: viaText
                 )
                 let result = parsed["result"] as? [String: Any] ?? [:]
+                guard description.trimmingCharacters(in: .whitespacesAndNewlines) == desc, originText == oText, destinationText == dText, waypoints == viaText, policies.filter({$0.isOn}).map({$0.id}) == selectedPolicies else { throw AppError("输入已修改，请重新规划") }
                 applyParse(result)
-                isPlanning = false
                 statusMessage = "AI 解析完成，正在按策略算路…"
                 _ = try await planRoutes(useAIRecommend: true)
             } catch {
@@ -111,19 +124,26 @@ final class RouteViewModel: ObservableObject {
     private func applyParse(_ result: [String: Any]) {
         if let o = result["origin"] as? String, !o.isEmpty { originText = o }
         if let d = result["destination"] as? String, !d.isEmpty { destinationText = d }
-        if let wps = result["waypoints"] as? [String] { waypoints = Array(wps.prefix(3)) }
+        if let wps = result["waypoints"] as? [String], !wps.isEmpty {
+            // 已由用户填写的必经点不能被模型丢弃。
+            let existing = waypoints.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if existing.isEmpty { waypoints = wps }
+            else if wps.filter({existing.contains($0)}) == existing { waypoints = wps }
+            else { waypoints = existing + wps.filter { !existing.contains($0) } }
+        }
+        mixedPlan = result["mixedPlan"] as? [[String:Any]] ?? []
+        initialPolicy = result["initialPolicy"] as? Int ?? 10
+        initialRoadKind = result["initialRoadKind"] as? String ?? "any"
+        let text = description
+        if ["国道","省道","县道","乡道","高速"].contains(where: { text.contains($0) }) {
+            preferredShares = result["roadPreferences"] as? [String:Int] ?? [:]
+        }
 
         if let prefs = result["roadPreferences"] as? [String: Int] {
             roadShares = RoadShare.list(from: prefs)
             roadSharesSource = "AI 预测"
         }
-        if let aiPolicies = result["policies"] as? [Int], !aiPolicies.isEmpty {
-            policies = RoutePolicy.all.map { p in
-                var q = p
-                q.isOn = aiPolicies.contains(p.id)
-                return q
-            }
-        }
+        parsedPolicyIds = result["policies"] as? [Int] ?? []
         if let ah = result["avoidHighway"] as? Bool { avoidHighway = ah }
 
         let interpretation = result["interpretation"] as? String ?? ""
@@ -144,6 +164,9 @@ final class RouteViewModel: ObservableObject {
 
     /// 开始算路（用当前起终点 + 勾选策略）
     func calculate() {
+        guard !isPlanning, !isCalculating, !drawMode else { return }
+        if !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { smartPlan(); return }
+        mixedPlan = []; preferredShares = [:]; avoidHighway = false; initialPolicy = 10; initialRoadKind = "any"; parsedPolicyIds = []; aiPlan = nil
         Task { @MainActor [self] in
             do {
                 try await planRoutes(useAIRecommend: false)
@@ -161,69 +184,106 @@ final class RouteViewModel: ObservableObject {
         let dText = destinationText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !oText.isEmpty, !dText.isEmpty else { throw AppError("请先填写起点和终点") }
 
-        // 重新规划时，之前的手绘路线不再保留
-        if !drawMode { clearDraw() }
-
+        guard !isCalculating, !drawMode else { throw AppError("正在规划或手绘，请先完成当前操作") }
+        clearDraw()
+        candidates = []; selectedId = nil; roadShares = RoadShare.categories; roadSharesSource = ""
         isCalculating = true
         defer { isCalculating = false }
-
-        // 1. 起终点 / 途经点 → 坐标（文本未变则复用上次结果）
         statusMessage = "正在定位起终点…"
+        let beforeResolve = [originText,destinationText,description]+waypoints
+        let beforePolicies = policies.filter{$0.isOn}.map{$0.id}
         let (origin, destination, vias) = try await resolveAll()
-
-        // 2. 多策略并行算路（单个策略失败不阻塞其它策略）
-        var policyIds = policies.filter { $0.isOn }.map { $0.id }
-        if policyIds.isEmpty { policyIds = [10] }
-
-        // 根据勾选策略自动推导「是否避高速」：勾了「不走高速」且没勾「高速优先」，就按避高速处理，
-        // 这样即便不经过 AI 解析（直接点「开始算路」），AI 择优也会严格执行避高速约束。
-        let selectedSet = Set(policyIds)
-        if selectedSet.contains(13) && !selectedSet.contains(19) {
-            avoidHighway = true
+        guard beforeResolve == [originText,destinationText,description]+waypoints, beforePolicies == policies.filter({$0.isOn}).map({$0.id}) else { throw AppError("定位期间输入已修改，请重新规划") }
+        let inputSnapshot = [originText, destinationText, description] + waypoints
+        let policySnapshot = policies.filter { $0.isOn }.map { $0.id }
+        let selectedSet = Set(policySnapshot)
+        let effective = useAIRecommend ? Array(Set(policySnapshot.filter { $0 != 10 } + parsedPolicyIds)).sorted() : policySnapshot
+        let explicitMixed = !mixedPlan.isEmpty
+        // 分段偏好不等于全程禁高速；显式禁高速仍是硬约束。
+        avoidHighway = (useAIRecommend && avoidHighway) || (!explicitMixed && !selectedSet.isDisjoint(with: [13,15,16]) && !selectedSet.contains(19))
+        if avoidHighway && explicitMixed && (initialPolicy == 19 || mixedPlan.contains { ($0["policy"] as? Int) == 19 }) {
+            throw AppError("全程不走高速与分段高速要求冲突，请修改描述")
         }
-
-        statusMessage = "正在按 \(policyIds.count) 种策略算路…"
-        let results = try await withThrowingTaskGroup(of: (Int, [AMapPath], String?).self) { group in
-            for p in policyIds {
-                group.addTask {
-                    do {
-                        let paths = try await AMapService.driving(origin: origin, destination: destination, waypoints: vias, policy: p)
-                        return (p, paths, nil)
-                    } catch {
-                        return (p, [], error.localizedDescription)
-                    }
-                }
-            }
-            var out: [(Int, [AMapPath], String?)] = []
-            for try await item in group { out.append(item) }
+        let ranking = effective.isEmpty ? [10] : effective
+        let ids = avoidHighway ? [13,15,16] : Array(Set(ranking + [10,12,13,14,19])).sorted()
+        statusMessage = "正在搜索多种道路走廊…"
+        let basePaths = await withTaskGroup(of: [AMapPath].self) { group in
+            for p in ids { group.addTask { (try? await AMapService.driving(origin:origin,destination:destination,waypoints:vias,policy:p)) ?? [] } }
+            var out: [AMapPath] = []
+            for await part in group { out += part }
             return out
         }
-
-        // 3. 合并 + 去重（不同策略可能算出同一条路），每条路线分配一个独立颜色
-        var cands: [CandidateRoute] = []
-        var lastError: String?
-        for (_, paths, err) in results.sorted(by: { $0.0 < $1.0 }) {
-            if paths.isEmpty {
-                if let e = err { lastError = e }
-                continue
+        let preferences = preferredShares
+        let avoid = avoidHighway
+        let usable = basePaths.filter { HybridPlanner.allowed($0, avoid:avoid) && HybridPlanner.visits($0, stops:[origin]+vias+[destination]) }
+        let baseline = usable.map { $0.distance }.min() ?? 0
+        func score(_ path: AMapPath) -> Double { HybridPlanner.score(path,preferences:preferences,baseline:baseline,policies:ranking) }
+        var paths = explicitMixed ? [] : usable
+        var mandatory = vias
+        if explicitMixed {
+            let changes = mixedPlan.compactMap { $0["place"] as? String }
+            let keys = waypoints.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            // 使用明确给出的顺序，不自行猜测必经地点与分段点的先后。
+            let orderedKeys: [String]
+            if keys.isEmpty || keys == changes { orderedKeys = changes }
+            else if changes.allSatisfy({ keys.contains($0) }) { orderedKeys = keys }
+            else if keys.allSatisfy({ changes.contains($0) }) { orderedKeys = changes }
+            else { throw AppError("分段点与必经点顺序不明确，请将所有分段点按顺序填写为途经点") }
+            guard orderedKeys.count <= 8 else { throw AppError("最多支持8个必经点，请拆分规划") }
+            mandatory = []
+            for key in orderedKeys {
+                if let index = keys.firstIndex(of:key), vias.indices.contains(index) { mandatory.append(vias[index]) }
+                else { mandatory.append(try await AMapService.resolvePlace(key)) }
             }
-            for path in paths.prefix(2) {
-                let c = makeCandidate(path, colorIndex: cands.count % RoutePalette.plannedCount)
-                let duplicated = cands.contains {
-                    abs($0.distanceKm - c.distanceKm) < 0.3 && abs($0.durationMin - c.durationMin) <= 1
-                }
-                if !duplicated { cands.append(c) }
+            var segmentIds = [[initialPolicy]]
+            var segmentKinds = [initialRoadKind]
+            var currentKind = initialRoadKind
+            var current = initialPolicy
+            for key in orderedKeys {
+                if let change = mixedPlan.first(where: { ($0["place"] as? String) == key }) { current = change["policy"] as? Int ?? 10; currentKind = change["roadKind"] as? String ?? "any" }
+                segmentIds.append([current]); segmentKinds.append(currentKind)
+            }
+            statusMessage = "正在逐段执行用户指定道路策略…"
+            paths = try await HybridPlanner.search(stops:[origin]+mandatory+[destination],segmentPolicies:segmentIds.map { $0 == [13] ? [13,15,16] : $0 },segmentKinds:segmentKinds,preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking)
+        } else if !usable.isEmpty {
+            // 从真实路线提取最多两组走廊，逐段请求高速、普通道路等可行路段，再进行有限组合搜索。
+            var corridors: [AMapPath] = []
+            for p in usable.sorted(by: { score($0) < score($1) }) where !corridors.contains(where: { HybridPlanner.sameRoute($0,p) }) {
+                corridors.append(p); if corridors.count == 2 { break }
+            }
+            for (index, corridor) in corridors.enumerated() where corridor.distance >= 25000 && vias.isEmpty {
+                let sample = HybridPlanner.samples(corridor.points,count:2).map { PlacePoint(name:"混合搜索节点",lng:$0[0],lat:$0[1]) }
+                guard !sample.isEmpty else { continue }
+                let stops = [origin]+sample+[destination]
+                let options = avoid ? [13,15] : [10,13,19]
+                statusMessage = "正在组合第 \(index+1) 个道路走廊…"
+                let hybrids = try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking)
+                paths += hybrids
+            }
+            if !vias.isEmpty {
+                let stops = [origin]+vias+[destination]
+                let options = avoid ? [13,15] : [10,13,19]
+                paths += try await HybridPlanner.search(stops:stops,segmentPolicies:Array(repeating:options,count:stops.count-1),preferences:preferences,avoid:avoid,baseline:baseline,rankingPolicies:ranking)
             }
         }
-        guard !cands.isEmpty else {
-            throw AppError("没有算出路线" + (lastError.map { "：\($0)" } ?? "，请检查起终点是否正确"))
+        var unique: [AMapPath] = []
+        for path in paths.filter({ HybridPlanner.allowed($0,avoid:avoid) && HybridPlanner.visits($0,stops:[origin]+mandatory+[destination]) }).sorted(by: { score($0) < score($1) }) {
+            if !unique.contains(where: { HybridPlanner.sameRoute($0,path) }) { unique.append(path) }
+            if unique.count >= 12 { break }
         }
-
-        // 4. AI 择优（失败不阻塞，默认选第一条）
-        if useAIRecommend {
-            await recommend(&cands, origin: origin, destination: destination)
+        guard !unique.isEmpty else { throw AppError(explicitMixed ? "未找到满足分段要求且连续的路线，请调整分段点" : (avoid ? "未找到可确认不含已识别高速的路线，不会自动放宽约束" : "未找到有效路线，请检查地点、接口鉴权和网络")) }
+        guard inputSnapshot == [originText,destinationText,description]+waypoints, policySnapshot == policies.filter({$0.isOn}).map({$0.id}) else { throw AppError("规划期间输入已修改，请重新规划") }
+        var cands: [CandidateRoute] = unique.enumerated().map { i,p in
+            var path = p; path.index = i
+            var c = makeCandidate(path,colorIndex:i)
+            c.navigationStops = [origin]+HybridPlanner.anchors(path,mandatory:mandatory)+[destination]
+            return c
         }
-
+        cands[0].isAIChoice = true
+        cands[0].aiReason = "按耗时、距离、费用及道路偏好综合评分，未用 AI 覆盖硬约束。"
+        resolvedWaypoints = mandatory
+        resolvedWaypointKeys = ["__invalid__"]
+        completedInput = inputSnapshot
         candidates = cands
         let chosen = cands.first(where: { $0.isAIChoice }) ?? cands[0]
         selectedId = chosen.id
@@ -232,7 +292,8 @@ final class RouteViewModel: ObservableObject {
 
         // 收起面板，露出地图上的路线；点底部卡片/顶部箭头可再展开
         isPanelVisible = false
-        statusMessage = "已规划 \(cands.count) 条路线，每条一个颜色；点路线卡片或地图上的线条可切换"
+        let unknown = chosen.shares["unknown"] ?? 0
+        statusMessage = "已规划 \(cands.count) 条路线；高德重算可能改变路线" + (unknown > 0 ? "；未识别道路 \(unknown)%" : "")
         return cands
     }
 
@@ -276,93 +337,33 @@ final class RouteViewModel: ObservableObject {
         } else {
             destination = try await AMapService.resolvePlace(dKey)
         }
+        guard wKeys.count <= 8 else { throw AppError("最多支持8个途经点") }
         var vias: [PlacePoint] = []
         if resolvedWaypointKeys == wKeys {
             vias = resolvedWaypoints
         } else {
-            for k in wKeys.prefix(3) {
+            for k in wKeys.prefix(8) {
                 vias.append(try await AMapService.resolvePlace(k))
             }
         }
 
+        guard oKey == originText.trimmingCharacters(in: .whitespacesAndNewlines), dKey == destinationText.trimmingCharacters(in: .whitespacesAndNewlines), wKeys == waypoints.map({$0.trimmingCharacters(in: .whitespacesAndNewlines)}).filter({!$0.isEmpty}) else { throw AppError("定位期间输入已修改，请重新规划") }
         resolvedOrigin = origin
         resolvedDestination = destination
         resolvedWaypoints = vias
 
-        // 用高德返回的规范名称回填，并把缓存 key 对齐到回填后的文本
-        originText = origin.name
-        destinationText = destination.name
-        resolvedOriginKey = origin.name
-        resolvedDestinationKey = destination.name
+        // 保留原始地址，避免把详细地点替换成同名 POI。
+        resolvedOriginKey = oKey
+        resolvedDestinationKey = dKey
         resolvedWaypointKeys = wKeys
         return (origin, destination, vias)
-    }
-
-    /// AI 择优：把候选路线指标交给豆包，选一条并给出理由（失败不阻塞）
-    @MainActor
-    private func recommend(_ cands: inout [CandidateRoute], origin: PlacePoint, destination: PlacePoint) async {
-        guard !cands.isEmpty else { return }
-        isRecommending = true
-        defer { isRecommending = false }
-        statusMessage = "算路完成，AI 正在择优…"
-
-        // 用户坚决不走高速时，先把含高速的候选直接剔除，AI 只能在「全程无高速」的路线里选，
-        // 从根上避免「勾了不走高速却仍推荐高速」。只有当确实没有任何无高速路线时才放开全部候选。
-        let eligible: [CandidateRoute]
-        if avoidHighway {
-            let noHighway = cands.filter { ($0.shares["highway"] ?? 0) <= 0 }
-            eligible = noHighway.isEmpty ? cands : noHighway
-        } else {
-            eligible = cands
-        }
-
-        let prefs = RoadShare.categories.map { "\($0.label)\($0.percent)%" }
-        let candidateDicts: [[String: Any]] = eligible.prefix(6).map { c in
-            [
-                "id": c.id,
-                "label": c.label,
-                "strategy": RoutePolicy.policyName(c.policy),
-                "distanceKm": (c.distanceKm * 10).rounded() / 10,
-                "minutes": c.durationMin,
-                "tolls": Int(c.tolls),
-                "restriction": c.restriction,
-                "roadMixPercent": c.shares,
-                "majorRoads": Array(c.roadNames.prefix(8)),
-                "userDrawn": false
-            ] as [String: Any]
-        }
-        let payload: [String: Any] = [
-            "origin": origin.name,
-            "destination": destination.name,
-            "preferences": prefs,
-            "avoidHighway": avoidHighway,
-            "policies": policies.filter { $0.isOn }.map { $0.label },
-            "userDescription": description,
-            "mixedPlan": [[String: Any]](),
-            "candidates": candidateDicts
-        ]
-        guard let parsed = try? await DoubaoClient.recommend(payload: payload),
-              let r = parsed["result"] as? [String: Any] else {
-            // AI 失败时兜底：避高速约束下首选无高速路线，否则第一条
-            let fallback = eligible.first(where: { ($0.shares["highway"] ?? 0) <= 0 }) ?? eligible[0]
-            if let i = cands.firstIndex(where: { $0.id == fallback.id }) { cands[i].isAIChoice = true }
-            return
-        }
-        let rid = r["routeId"] as? String ?? ""
-        let pick = eligible.first(where: { $0.id == rid }) ?? eligible[0]
-        guard let i = cands.firstIndex(where: { $0.id == pick.id }) else { return }
-        cands[i].isAIChoice = true
-        cands[i].aiReason = r["reason"] as? String ?? ""
-        aiPlan?.recommendation = cands[i].aiReason
-        aiPlan?.tips = r["tips"] as? [String] ?? []
-        aiPlan?.caveats = r["caveats"] as? [String] ?? []
     }
 
     // MARK: - 选择 / 发送高德
 
     private func applyShares(of c: CandidateRoute) {
         roadShares = c.shareList
-        roadSharesSource = "选中路线实测"
+        roadSharesSource = "路线返回数据估算（未识别道路单列）"
     }
 
     func select(_ id: String) {
@@ -372,52 +373,36 @@ final class RouteViewModel: ObservableObject {
         statusMessage = "\(c.label)：\(c.summary)"
     }
 
-    /// 发送到高德 App 导航。segment = nil 表示整条路线（含途经点）；否则发送第 segment 段（0 起）
+    /// 候选路线独立保存导航节点，绝不拿其他候选的起终点或途经点替代。
     func sendToAMap(_ c: CandidateRoute, segment: Int? = nil) {
-        // 手绘路线：节点全部作为途经点传给高德，出行方式与匹配道路时一致
-        if c.isUserDrawn {
-            guard drawPoints.count >= 2 else {
-                statusMessage = "手绘路线还没有节点，请先在地图上点选"
-                return
-            }
-            let origin = drawPoints[0]
-            let destination = drawPoints[drawPoints.count - 1]
-            // 高德导航途经点有数量上限，超过部分不传（路线本身仍按全部节点匹配）
-            let vias = Array(drawPoints.dropFirst().dropLast().prefix(16))
-            let installed = AMapLauncher.launch(origin: origin, destination: destination, vias: vias,
-                                                policy: 10, travel: drawTravel)
-            statusMessage = installed
-                ? "已把手绘路线发送到高德导航（\(drawPoints.count) 个节点，\(drawTravel.rawValue)）"
-                : "未检测到高德地图 App，已打开高德网页版"
-            return
-        }
-
-        guard let o = resolvedOrigin, let d = resolvedDestination else {
-            statusMessage = "请先算路，再发送到高德"
-            return
-        }
-        let pts = [o] + resolvedWaypoints + [d]
-        if let s = segment {
-            guard s >= 0, s + 1 < pts.count else { return }
-            let installed = AMapLauncher.launch(origin: pts[s], destination: pts[s + 1], vias: [], policy: c.policy)
-            statusMessage = installed ? "已发送第 \(s + 1) 段到高德导航" : "未检测到高德地图 App，已打开高德网页版"
+        guard !isCalculating, !isPlanning, candidates.contains(where: { $0.id == c.id }) else { return }
+        if !c.isUserDrawn && completedInput != [originText,destinationText,description]+waypoints { statusMessage = "路线输入已修改，请重新规划后再发送"; return }
+        if c.isUserDrawn && (!drawGaps.isEmpty || drawPending > 0) { statusMessage = "手绘仍有未匹配段，不能发送"; return }
+        let stops = c.navigationStops
+        guard stops.count >= 2 else { statusMessage = "没有可发送的路线节点"; return }
+        let a: PlacePoint, b: PlacePoint, vias: [PlacePoint]
+        if let i = segment {
+            guard i >= 0, i+1 < stops.count else { return }
+            a = stops[i]; b = stops[i+1]; vias = []
         } else {
-            let installed = AMapLauncher.launch(origin: o, destination: d, vias: resolvedWaypoints, policy: c.policy)
-            statusMessage = installed ? "已发送到高德导航：\(o.name) → \(d.name)" : "未检测到高德地图 App，已打开高德网页版"
+            a = stops[0]; b = stops[stops.count-1]; vias = Array(stops.dropFirst().dropLast())
+        }
+        guard vias.count <= 8, vias.isEmpty || c.navigationTravel == .driving else { statusMessage = "节点超限或非驾车多点路线，请逐段发送"; return }
+        AMapLauncher.launch(origin:a,destination:b,vias:vias,policy:c.policy,travel:c.navigationTravel) { [weak self] message in
+            self?.statusMessage = message
         }
     }
 
-    /// 地点序号 → 名称：0=起点，1..n=途经点，n+1=终点
     func stopName(_ i: Int) -> String {
-        let pts = [resolvedOrigin].compactMap { $0 } + resolvedWaypoints + [resolvedDestination].compactMap { $0 }
-        guard i >= 0, i < pts.count else { return "" }
-        return pts[i].name
+        guard let stops = selectedRoute?.navigationStops, stops.indices.contains(i) else { return "" }
+        return stops[i].name
     }
 
     // MARK: - 手绘路线
 
     /// 进入手绘模式：收起面板，点击地图即可添加节点
     func beginDraw() {
+        guard !isPlanning, !isCalculating else { return }
         drawMode = true
         withAnimation { isPanelVisible = false }
         statusMessage = drawPoints.isEmpty
@@ -452,7 +437,7 @@ final class RouteViewModel: ObservableObject {
         let revision = drawRevision
         drawPending += 1
         Task { @MainActor [self] in
-            defer { drawPending = max(0, drawPending - 1) }
+            defer { if revision == drawRevision { drawPending = max(0, drawPending - 1) } }
             do {
                 let path = try await AMapService.segment(from: a, to: b, travel: travel)
                 guard revision == drawRevision else { return }
@@ -512,6 +497,8 @@ final class RouteViewModel: ObservableObject {
         )
         c.isUserDrawn = true
         c.nodeCount = n
+        c.navigationStops = drawPoints
+        c.navigationTravel = drawTravel
         candidates.append(c)
 
         if drawMode || wasSelected || selectedId == nil {
@@ -536,6 +523,7 @@ final class RouteViewModel: ObservableObject {
         drawRevision += 1
         drawPending = 0
         refreshDrawRoute()
+        if drawPoints.count >= 2 { for i in 0..<(drawPoints.count-1) where drawSegments[i] == nil { planSegment(i) } }
         statusMessage = drawPoints.isEmpty ? "已撤销全部节点，点击地图重新添加" : "已撤销，当前 \(drawPoints.count) 个节点"
     }
 
@@ -563,7 +551,7 @@ final class RouteViewModel: ObservableObject {
         selectedId = c.id
         applyShares(of: c)
         fitToken += 1
-        statusMessage = "手绘路线完成：\(c.summary)。点「去高德导航」会带着全部节点发送到高德"
+        statusMessage = "手绘路线完成：\(c.summary)。高德将按节点重新算路，必要时逐段发送"
     }
 
     /// 切换出行方式：已有的每一段都重新匹配道路

@@ -20,6 +20,18 @@ jobs:
             brew install cocoapods
           fi
 
+      - name: Generate local secret configuration
+        env:
+          AMAP_IOS_KEY: ${{ secrets.AMAP_IOS_KEY }}
+          AMAP_WEB_SERVICE_KEY: ${{ secrets.AMAP_WEB_SERVICE_KEY }}
+          AMAP_JS_KEY: ${{ secrets.AMAP_JS_KEY }}
+          AMAP_SECURITY_CODE: ${{ secrets.AMAP_SECURITY_CODE }}
+          DOUBAO_API_KEY: ${{ secrets.DOUBAO_API_KEY }}
+        run: python3 scripts/configure_secrets.py
+
+      - name: Test planning core
+        run: python3 scripts/test_core.py
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -31,7 +43,7 @@ jobs:
         with:
           workspace: RouteOptimizer.xcworkspace
           scheme: RouteOptimizer
-          version: 1.2.0
-          build-number: 3
+          version: 1.4.0
+          build-number: 5
           ipa-name: RouteOptimizer-trollstore.ipa
           artifact-name: routeoptimizer-ipa

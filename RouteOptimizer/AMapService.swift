@@ -38,12 +38,14 @@ enum AMapService {
 
     /// v4 接口（如骑行）没有 status 字段，用 errcode == 0 表示成功
     private static func request(_ path: String, _ params: [String: String], v4: Bool = false) async throws -> [String: Any] {
-        var items = [
-            URLQueryItem(name: "platform", value: "JS"),
-            URLQueryItem(name: "s", value: "rsv3"),
-            URLQueryItem(name: "key", value: AMapConfig.jsKey),
-            URLQueryItem(name: "jscode", value: AMapConfig.securityJsCode)
-        ]
+        var items: [URLQueryItem]
+        if !LocalSecrets.amapWebServiceKey.isEmpty {
+            items = [URLQueryItem(name:"key",value:LocalSecrets.amapWebServiceKey)]
+        } else {
+            guard !AMapConfig.jsKey.isEmpty, !AMapConfig.securityJsCode.isEmpty else { throw AppError("未配置高德 Web 服务 Key") }
+            // 旧版兼容模式；推荐使用官方 Web 服务 Key。
+            items = [URLQueryItem(name:"platform",value:"JS"),URLQueryItem(name:"s",value:"rsv3"),URLQueryItem(name:"key",value:AMapConfig.jsKey),URLQueryItem(name:"jscode",value:AMapConfig.securityJsCode)]
+        }
         for (k, v) in params { items.append(URLQueryItem(name: k, value: v)) }
 
         guard var comp = URLComponents(string: "https://restapi.amap.com" + path) else {
@@ -52,7 +54,7 @@ enum AMapService {
         comp.queryItems = items
         guard let url = comp.url else { throw AppError("高德接口地址无效") }
 
-        let (data, resp) = try await session.data(for: URLRequest(url: url))
+        let (data, resp) = try await session.routeData(for: URLRequest(url: url))
         guard let http = resp as? HTTPURLResponse else { throw AppError("高德无响应") }
         guard http.statusCode == 200 else { throw AppError("高德接口 HTTP \(http.statusCode)") }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -74,9 +76,31 @@ enum AMapService {
     static func resolvePlace(_ keyword: String) async throws -> PlacePoint {
         let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !kw.isEmpty else { throw AppError("地点名称为空") }
-        if let list = try? await searchPOI(kw), let first = list.first { return first }
-        if let list = try? await geocode(kw), let first = list.first { return first }
-        throw AppError("找不到「\(kw)」，请换个写法（如加上所在城市）")
+        let coords = kw.split(separator:",").compactMap{ Double($0.trimmingCharacters(in:.whitespaces)) }
+        if coords.count == 2, abs(coords[0]) <= 180, abs(coords[1]) <= 90 {
+            return PlacePoint(name:kw,lng:coords[0],lat:coords[1])
+        }
+        var errors: [String] = []
+        // 行政区和门牌地址优先地理编码，其他关键词优先 POI。
+        let addressLike = ["省","市","区","县","镇","号"].contains { kw.hasSuffix($0) }
+        if addressLike {
+            do { if let first = try await geocode(kw).first { return first } } catch { errors.append(error.localizedDescription) }
+        }
+        do {
+            let list = try await searchPOI(kw)
+            let exact = list.filter { $0.name == kw }
+            let candidates = exact.isEmpty ? list : exact
+            if let first = candidates.first {
+                // 同名 POI 跨城市或相隔很远时，不静默挑一个地点。
+                if !exact.isEmpty && exact.dropFirst().contains(where: { HybridPlanner.meters([first.lng,first.lat],[$0.lng,$0.lat]) > 20000 }) {
+                    throw AppError("「\(kw)」存在多个同名地点，请补充城市/区县或输入经纬度")
+                }
+                return first
+            }
+        } catch let e as AppError where e.message.contains("同名地点") { throw e }
+        catch { errors.append(error.localizedDescription) }
+        do { if let first = try await geocode(kw).first { return first } } catch { errors.append(error.localizedDescription) }
+        throw AppError("找不到「\(kw)」" + (errors.first.map { "：\($0)" } ?? "，请补充城市或详细地址"))
     }
 
     /// POI 关键字搜索（相当于网页版 inputtips，自动跳过无坐标结果）
@@ -98,7 +122,8 @@ enum AMapService {
                 name: name.isEmpty ? keyword : name,
                 lng: loc[0],
                 lat: loc[1],
-                district: str(poi["district"]) + (str(poi["address"]).isEmpty ? "" : " " + str(poi["address"]))
+                district: [str(poi["pname"]),str(poi["cityname"]),str(poi["adname"]),str(poi["address"])].filter{!$0.isEmpty}.joined(separator:" "),
+                poiID: str(poi["id"])
             )
         }
     }
@@ -122,7 +147,7 @@ enum AMapService {
 
     // MARK: 驾车算路
 
-    /// 按策略驾车算路。policy 取值：10 默认 / 13 不走高速 / 16 少走高速 / 12 避免拥堵 / 19 高速优先 / 0 时间优先
+    /// v3 策略：10 默认 / 12 避堵 / 13 不走高速 / 14 避收费 / 15 不走高速+避堵 / 16 不走高速+避收费 / 19 高速优先
     static func driving(origin: PlacePoint, destination: PlacePoint,
                         waypoints: [PlacePoint], policy: Int) async throws -> [AMapPath] {
         var params = [
@@ -180,12 +205,11 @@ enum AMapService {
         for s in p["steps"] as? [[String: Any]] ?? [] {
             var stepPoints: [[Double]] = []
             for pair in str(s["polyline"]).split(separator: ";") {
-                let xy = pair.split(separator: ",").map { Double($0) ?? 0 }
-                guard xy.count == 2 else { continue }
+                let xy = pair.split(separator: ",").compactMap { Double($0) }
+                guard xy.count == 2, xy[0].isFinite, xy[1].isFinite, abs(xy[0]) <= 180, abs(xy[1]) <= 90 else { continue }
                 let pt = [(xy[0] * 100000).rounded() / 100000, (xy[1] * 100000).rounded() / 100000]
-                if let last = points.last, last == pt { continue }
-                stepPoints.append(pt)
-                points.append(pt)
+                if stepPoints.last != pt { stepPoints.append(pt) }
+                if points.last != pt { points.append(pt) }
             }
             steps.append(AMapStep(
                 instruction: str(s["instruction"]),
@@ -217,12 +241,15 @@ enum RoadClassifier {
     /// 四类归纳：高速 / 国道 / 省道 / 县乡（县道+乡镇+厂区+城市+其他）
     static func classify(_ name: String, tollDistance: Int) -> String {
         let n = name.trimmingCharacters(in: .whitespaces)
-        if n.contains("高速") { return "highway" }
-        if matches(n, #"^[Gg]\d{1,2}$"#) { return "highway" }
-        if tollDistance > 0 { return "highway" }
-        if matches(n, #"^[Gg]\d{3,4}$"#) || n.contains("国道") { return "national" }
-        if matches(n, #"^[Ss]\d{2,4}$"#) || n.contains("省道") { return "provincial" }
-        return "county"
+        if n.isEmpty { return "unknown" }
+        if n.contains("高速") && !n.contains("高速辅路") { return "highway" }
+        if matches(n, #"(^|[^A-Za-z0-9])G(\d{1,2}|\d{4})([^0-9]|$)"#) { return "highway" }
+        if matches(n, #"(^|[^A-Za-z0-9])G\d{3}([^0-9]|$)"#) || n.contains("国道") { return "national" }
+        if matches(n, #"(^|[^A-Za-z0-9])S\d{3}([^0-9]|$)"#) || n.contains("省道") { return "provincial" }
+        if matches(n, #"(^|[^A-Za-z0-9])[XY]\d{2,4}([^0-9]|$)"#) || n.contains("县道") || n.contains("乡道") { return "county" }
+        // 收费桥隧不是高速，未命名路段不能据此判定。
+        if matches(n, #"^S\d{1,2}([^0-9]|$)"#) { return "unknown" }
+        return "other"
     }
 
     private static func matches(_ s: String, _ pattern: String) -> Bool {
@@ -235,7 +262,7 @@ enum RoadClassifier {
         var sum = 0
         var roads: [String] = []
         for step in steps {
-            let d = max(1, step.distance)
+            let d = max(0, step.distance)
             let cat = classify(step.road, tollDistance: step.tollDistance)
             totals[cat, default: 0] += d
             sum += d
@@ -243,9 +270,15 @@ enum RoadClassifier {
             if !road.isEmpty && !roads.contains(road) { roads.append(road) }
         }
         var shares: [String: Int] = [:]
-        for (k, v) in totals { shares[k] = Int((Double(v) / Double(max(1, sum)) * 100).rounded()) }
+        if sum > 0 {
+            let keys = totals.keys.sorted()
+            for k in keys { shares[k] = totals[k, default: 0] * 100 / sum }
+            let ranked = keys.sorted { (totals[$0, default: 0] * 100 % sum) > (totals[$1, default: 0] * 100 % sum) }
+            let remaining = 100 - shares.values.reduce(0,+)
+            for k in ranked.prefix(remaining) { shares[k, default: 0] += 1 }
+        }
         // 四类都给值，便于展示
-        for k in ["highway", "national", "provincial", "county"] where shares[k] == nil { shares[k] = 0 }
+        for k in ["highway", "national", "provincial", "county", "other", "unknown"] where shares[k] == nil { shares[k] = 0 }
         return (shares, roads)
     }
 }

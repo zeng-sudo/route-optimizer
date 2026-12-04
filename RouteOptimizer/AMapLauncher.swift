@@ -1,89 +1,54 @@
 import UIKit
 
-/// 调起高德地图 App 导航（把起终点 / 途经点 / 名称传给高德）。
-///
-/// iOS 官方 URI 格式（支持多途经点，| 分隔）：
-///   iosamap://path?sourceApplication=appname&sid=&slat=&slon=&sname=&did=&dlat=&dlon=&dname=&dev=0&t=0
-///             &vian=2&vialons=116.8|116.5&vialats=39.5|39.7&vianames=途径点1|途径点2
-/// 备选：amapuri://route/plan/?（通用 scheme）→ https://uri.amap.com/navigation（网页版，callnative=1 会再尝试调起 App）
+/// iOS 高德官方路径规划 URI。现代高德不接受第三方驾车策略覆盖，
+/// 传递的是有序控制点，而不是可锁定的完整导航轨迹。
 enum AMapLauncher {
-
-    /// 返回 true 表示已交给高德 App；false 表示走了网页版兜底
-    @discardableResult
-    /// - travel: 出行方式（手绘路线按步行 / 骑行匹配时，导航也用同样方式）
     static func launch(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int,
-                       travel: DrawTravel = .driving) -> Bool {
+                       travel: DrawTravel = .driving, completion: @escaping (String) -> Void) {
         let app = UIApplication.shared
-
-        if let probe = URL(string: "iosamap://"), app.canOpenURL(probe),
-           let url = nativeURL(scheme: "iosamap://path", origin: origin, destination: destination, vias: vias, travel: travel) {
-            app.open(url, options: [:], completionHandler: nil)
-            return true
+        guard let url = nativeURL(origin:origin,destination:destination,vias:vias,travel:travel) else {
+            completion("高德链接参数无效，请逐段发送"); return
         }
-        if let probe = URL(string: "amapuri://"), app.canOpenURL(probe),
-           let url = nativeURL(scheme: "amapuri://route/plan/", origin: origin, destination: destination, vias: vias, travel: travel) {
-            app.open(url, options: [:], completionHandler: nil)
-            return true
+        func webFallback() {
+            guard let web = webURL(origin:origin,destination:destination,vias:vias,policy:policy,travel:travel) else {
+                completion("高德 App 未成功打开；网页接口仅支持一个驾车途经点，请逐段发送"); return
+            }
+            app.open(web,options:[:]) { success in
+                completion(success ? "已打开高德网页规划入口；高德会重新算路" : "高德 App 和网页均未能打开")
+            }
         }
-        if let url = webURL(origin: origin, destination: destination, vias: vias, policy: policy, travel: travel) {
-            app.open(url, options: [:], completionHandler: nil)
-        }
-        return false
+        // open 的回调仅代表系统是否成功交给高德，不能证明对方接收了全部参数。
+        if app.canOpenURL(url) {
+            app.open(url,options:[:]) { success in
+                if success { completion("已打开高德，传入 \(vias.count) 个控制点；请核对高德重算路线") }
+                else { webFallback() }
+            }
+        } else { webFallback() }
     }
 
-    // MARK: URI 构造
-
-    private static func enc(_ s: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
-    }
-
-    private static func coord(_ v: Double) -> String {
-        String(format: "%.6f", v)
-    }
-
-    static func nativeURL(scheme: String, origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint],
-                          travel: DrawTravel = .driving) -> URL? {
-        var q = "sourceApplication=RouteOptimizer"
-        q += "&sid=&slat=\(coord(origin.lat))&slon=\(coord(origin.lng))&sname=\(enc(origin.name))"
-        q += "&did=&dlat=\(coord(destination.lat))&dlon=\(coord(destination.lng))&dname=\(enc(destination.name))"
-        q += "&dev=0&t=\(travel.uriType)"
+    private static func coord(_ x: Double) -> String { String(format:"%.6f",locale:Locale(identifier:"en_US_POSIX"),x) }
+    private static func valid(_ p: PlacePoint) -> Bool { p.lng.isFinite && p.lat.isFinite && abs(p.lng) <= 180 && abs(p.lat) <= 90 }
+    private static func name(_ p: PlacePoint) -> String { p.name.replacingOccurrences(of:"|",with:" ").replacingOccurrences(of:",",with:" ") }
+    static func nativeURL(origin:PlacePoint,destination:PlacePoint,vias:[PlacePoint],travel:DrawTravel = .driving) -> URL? {
+        guard vias.count <= 8, vias.isEmpty || travel == .driving, ([origin]+vias+[destination]).allSatisfy(valid), var c = URLComponents(string:"iosamap://path") else { return nil }
+        var items = [URLQueryItem(name:"sourceApplication",value:"RouteOptimizer"),URLQueryItem(name:"sid",value:origin.poiID),URLQueryItem(name:"slat",value:coord(origin.lat)),URLQueryItem(name:"slon",value:coord(origin.lng)),URLQueryItem(name:"sname",value:name(origin)),URLQueryItem(name:"did",value:destination.poiID),URLQueryItem(name:"dlat",value:coord(destination.lat)),URLQueryItem(name:"dlon",value:coord(destination.lng)),URLQueryItem(name:"dname",value:name(destination)),URLQueryItem(name:"dev",value:"0"),URLQueryItem(name:"t",value:String(travel.uriType))]
         if !vias.isEmpty {
-            q += "&vian=\(vias.count)"
-            q += "&vialons=" + vias.map { coord($0.lng) }.joined(separator: "|")
-            q += "&vialats=" + vias.map { coord($0.lat) }.joined(separator: "|")
-            q += "&vianames=" + vias.map { enc($0.name.isEmpty ? "途经点" : $0.name) }.joined(separator: "|")
+            items += [URLQueryItem(name:"vian",value:String(vias.count)),URLQueryItem(name:"vialons",value:vias.map { coord($0.lng) }.joined(separator:"|")),URLQueryItem(name:"vialats",value:vias.map { coord($0.lat) }.joined(separator:"|")),URLQueryItem(name:"vianames",value:vias.map { name($0).isEmpty ? "途经点" : name($0) }.joined(separator:"|"))]
         }
-        let s = scheme + "?" + q
-        // iOS 16 及以下解析器接受原始 |；更严格的解析器下退化为 %7C
-        if let u = URL(string: s) { return u }
-        return URL(string: s.replacingOccurrences(of: "|", with: "%7C"))
+        c.queryItems = items
+        // URLComponents 默认可能保留 +，防止接收方以表单编码解码为半角空格。
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
+        return c.url
     }
-
-    static func webURL(origin: PlacePoint, destination: PlacePoint, vias: [PlacePoint], policy: Int,
-                       travel: DrawTravel = .driving) -> URL? {
-        func seg(_ p: PlacePoint) -> String {
-            "\(coord(p.lng)),\(coord(p.lat)),\(enc(p.name))"
-        }
-        // 高德 URI policy：0 推荐 / 1 避堵 / 2 避收费 / 3 不走高速
-        let uriPolicy: String
-        switch policy {
-        case 12: uriPolicy = "1"
-        case 13, 16: uriPolicy = "3"
-        default: uriPolicy = "0"
-        }
-        var s = "https://uri.amap.com/navigation"
-            + "?from=\(seg(origin))&to=\(seg(destination))"
-            + "&mode=\(travel.webMode)&policy=\(uriPolicy)&src=RouteOptimizer&callnative=1"
-        if vias.count == 1 {
-            s += "&via=\(seg(vias[0]))"
-        } else if vias.count > 1 {
-            // 网页版标准导航最多 1 个途经点，多个时走嵌入版（分号分隔）
-            s = "https://www.amap.com/ssr/embed/dir?type=car"
-                + "&from=\(seg(origin))&to=\(seg(destination))"
-                + "&via=" + vias.map { seg($0) }.joined(separator: ";")
-                + "&policy=\(uriPolicy)&src=RouteOptimizer&callnative=1"
-        }
-        return URL(string: s)
+    static func webURL(origin:PlacePoint,destination:PlacePoint,vias:[PlacePoint],policy:Int,travel:DrawTravel = .driving) -> URL? {
+        guard vias.count <= 1, vias.isEmpty || travel == .driving, ([origin]+vias+[destination]).allSatisfy(valid), var c = URLComponents(string:"https://uri.amap.com/navigation") else { return nil }
+        func seg(_ p: PlacePoint) -> String { "\(coord(p.lng)),\(coord(p.lat)),\(name(p))" }
+        let pref: String
+        switch policy { case 12: pref = "1"; case 14: pref = "2"; case 13,15,16: pref = "3"; default: pref = "0" }
+        var q = [URLQueryItem(name:"from",value:seg(origin)),URLQueryItem(name:"to",value:seg(destination)),URLQueryItem(name:"mode",value:travel.webMode),URLQueryItem(name:"policy",value:pref),URLQueryItem(name:"src",value:"RouteOptimizer"),URLQueryItem(name:"callnative",value:"1")]
+        if let v = vias.first { q.append(URLQueryItem(name:"via",value:seg(v))) }
+        c.queryItems = q
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
+        return c.url
     }
 }

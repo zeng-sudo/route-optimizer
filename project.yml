@@ -23,8 +23,8 @@ targets:
       properties:
         CFBundleDevelopmentRegion: zh_CN
         CFBundleDisplayName: 路线选优
-        CFBundleShortVersionString: 1.3.0
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: 1.4.0
+        CFBundleVersion: "5"
         LSApplicationQueriesSchemes:
           - iosamap
           - amapuri
@@ -39,8 +39,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.routeoptimizer.app
         PRODUCT_NAME: RouteOptimizer
         TARGETED_DEVICE_FAMILY: "1,2"
-        MARKETING_VERSION: 1.3.0
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: 1.4.0
+        CURRENT_PROJECT_VERSION: "5"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     scheme:

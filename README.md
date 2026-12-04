@@ -1,67 +1,51 @@
-# 路线选优 iOS App（TrollStore 版）v4
+# 路线选优 v1.4.0（build 5）
 
-把「导航路线选优工具」做成 iPhone **原生 App**（SwiftUI 原生控件 + 高德原生地图），通过 TrollStore 永久安装（无需签名、不过期、无需 Apple 开发者账号）。
+本版基于用户提供的 v1.3.0 源码重构路线规划核心，保留 SwiftUI、高德原生地图、苹果地图降级、手绘路线和 TrollStore 打包方式。
 
-## v4 相比 v3 的变化（2026-12-03）
+## 主要变化
 
-| 项 | v3 | v4（现在） |
-|---|---|---|
-| 语音输入 | 有（识别不准） | **已移除**（按钮、`SpeechController`、麦克风/语音权限键全部去掉） |
-| 地图 | 顶部按钮手动切换高德/苹果 | **默认高德原生（iOS Key）**；加载失败自动降级苹果地图，去掉手动切换按钮 |
-| 主题 | 无 | **亮 / 暗主题切换**（顶部栏月亮/太阳按钮，`@AppStorage` 持久化） |
-| 不走高速 | AI 择优可能仍选含高速路线 | **硬约束**：勾了「不走高速」且没勾「高速优先」时，AI 只在全程无高速的路线里选 |
-| 绕路 | AI 只看策略标签 | **AI 按道路构成（roadMixPercent）+ 里程择优**，避免高德「不走高速」策略为省费绕远 |
+- 两种算路入口合一：有自然语言描述时，开始算路也必须解析描述；没有描述则直接进行多策略搜索。用户填写的地点、必经点及策略不会被 AI 静默删除。
+- 分段意图（initialPolicy / initialRoadKind / mixedPlan / roadKind）进入实际算路。普通路段可从多个不走高速策略选取，高速段必须含识别到的高速；明确道路类别的分段必须包含该类别，并按里程占比惩罚偏离。并不意味着每一米都在指定类别道路上。
+- 无明确分段地点时，从两条不同的实际候选走廊提取节点，调用高德逐段算路、搜索组合；有必经点时按必经点分段组合。每段保留至多六个候选，最终最多十二条；有限搜索而非完整路网全局最优。
+- 评分综合耗时、里程、收费、道路偏好、绕行惩罚及限行提示；AI 不再直接决定最终路线。评分权重是本版工程默认值，不是经过实测标定的最优值。
+- 按道路名/编号分类，城市/其他和未识别单列，收费桥不等于高速。严格拒绝已识别高速路段，不根据整数百分比判定；高德返回信息不完整时仍不能证明完全无高速。
+- 路线按几何形状去重，分段连接和必经点顺序检查；每条候选保存独立导航节点。原始地址不被 POI 名称覆盖，同名异地 POI 提示补充地址。
+- iOS URI 使用 URLComponents、POI ID、坐标和有序控制点；系统打开回调失败时才尝试网页。网页最多一个驾车途经点；超限不截断，允许逐段发送。
+- 高德客户端会重新规划，不能由 URI 锁定整条自选轨迹，也不能控制现代 iOS 高德的本地驾车偏好。导航前需要用户核对。
+- GitHub Actions、工程和 plist 版本统一为 1.4.0/5；增加离线 Swift 核心测试。
 
-## 两把 Key 的分工（`AMapConfig.swift`）
+## 配置与构建
 
-| Key | 类型 | 用途 |
-|---|---|---|
-| `iosKey` | iOS 平台，安全码 = `com.routeoptimizer.app` | 原生地图 SDK（底图、折线、标注、点击） |
-| `jsKey` + `securityJsCode` | Web端(JS API) + 安全密钥 | REST：算路 / POI 搜索 / 地理编码 / 步行 / 骑行 |
+**原始源码含公开的高德/豆包密钥。本版移除真实密钥，请先在对应平台撤销/重置旧密钥。** 在 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret 添加：
 
-> 说明：iOS Key **不能**用于 Web 服务算路（实测 `USERKEY_PLAT_NOMATCH`），所以算路仍必须走 JS Key 的 REST 接口，这层没法去掉；去掉的是 JS API **地图**（v3 已删）和手动切换按钮。
-> TrollStore 只是绕过苹果签名，**Bundle ID 仍然存在**，必须和高德控制台 iOS Key 的安全码完全一致，否则地图空白（此时会自动降级苹果地图兜底）。
-
-## 功能
-
-- **原生 UI**：起终点 / 途经点输入、路线策略多选、道路占比结果、AI 智能规划、路线卡片全部原生控件
-- **地图底层 + 浮层控件**：地图在最底层，设置面板浮在上方；算路完成自动收起面板露出路线，底部显示摘要条 + 「去高德导航」
-- **多色路线**：多条候选路线各一色，选中的更粗；点地图线条或卡片切换；起 / 终 / 途经点打标；自动适配视野
-- **手绘路线**：顶部「手绘」→ 点地图加节点（绿=起点、蓝=中间、红=终点）→ 每段自动沿道路匹配 → 「完成」后成为候选路线
-- **AI 智能规划**：豆包解析描述 → 回填起终点/途经点/策略 → 自动多策略算路 → 豆包按道路构成择优（避高速时只选无高速路线）
-- **道路占比**：选中路线的真实里程占比（高速 / 国道 / 省道 / 县乡）
-- **发送到高德**：`iosamap://path` → `amapuri://route/plan/` → 网页版 三级兜底；手绘路线节点作为途经点传入（最多 16 个）
-
-## 源码结构（`RouteOptimizer/`）
-
-| 文件 | 作用 |
+| Secret | 用途 |
 |---|---|
-| `AppDelegate.swift` | 入口：初始化高德 SDK（隐私合规 + iOS Key） |
-| `RootView.swift` | 全部界面：顶部栏（主题切换）、状态提示、手绘工具条、底部浮层、路线卡片 |
-| `RouteModel.swift` | 数据模型 + `RoutePalette` 调色板 + `DrawTravel` 出行方式 + `MapMode` |
-| `RouteViewModel.swift` | 状态与流程：smartPlan、planRoutes（含避高速推导）、recommend（避高速过滤）、手绘、sendToAMap、mapFailed |
-| `AMapConfig.swift` | **两把 Key**（改 Key 只改这里）+ `ObjCCall` 辅助 |
-| `AMapService.swift` | 高德 REST 客户端（POI、地理编码、驾车 / 步行 / 骑行分段）+ 道路归类统计 |
-| `AMapNativeView.swift` | 高德原生地图封装：折线、标注、点击加节点 / 选线、适配视野、加载失败回调 |
-| `AppleMapView.swift` | MapKit 兜底（高德加载失败自动降级；同样支持多色 / 手绘 / 点线切换） |
-| `AMapLauncher.swift` | 构造高德 URI 并调起（含出行方式 t 参数） |
-| `DoubaoClient.swift` | 豆包方舟 API（parse / recommend，含避高速与不绕路约束） |
+| `AMAP_IOS_KEY` | 高德 iOS 地图 SDK，Bundle ID `com.routeoptimizer.app` |
+| `AMAP_WEB_SERVICE_KEY` | 高德官方 Web 服务类型 Key，优先使用 |
+| `DOUBAO_API_KEY` | 豆包方舟 API（有自然语言描述时需要） |
+| `AMAP_JS_KEY` | 仅旧版兼容，可不配 |
+| `AMAP_SECURITY_CODE` | 仅旧版兼容，与 JS Key 配套，可不配 |
 
-> `ObjCCall`：工程在 Windows 上开发、无法本地编译，少数 SDK 方法经 Swift 导入后命名有歧义，统一通过选择子取 IMP 直接调用。
+CI 通过 `scripts/configure_secrets.py` 生成 `RouteOptimizer/LocalSecrets.swift`（已被 gitignore 忽略）。配置为空时可以编译并离线测试，但地图、算路和 AI 服务可能无法使用。不要将生成文件上传到仓库。密钥写入客户端 IPA 后仍可被提取；若对外发布，REST 与豆包调用应通过自己的鉴权后端代理，而不是将服务端密钥嵌入客户端。
 
-## 编译 IPA（无需 Mac / 开发者账号 / 证书）
+本地 Mac 构建：在终端先设置上述环境变量（勿在 shell 历史中留下真实值），再运行：
 
-1. 把本目录**全部内容**放到 GitHub 仓库根目录（zeng-sudo/route-optimizer）。
-2. Actions → `Build TrollStore IPA`（push 到 main 自动触发）。
-3. 云端：`xcodegen generate` → `pod install` → 编译 `.xcworkspace`。
-4. 下载 artifact 解压得 `RouteOptimizer-trollstore.ipa` → TrollStore 安装。
+```sh
+python3 scripts/configure_secrets.py
+python3 scripts/test_core.py
+xcodegen generate
+pod install --repo-update
+open RouteOptimizer.xcworkspace
+```
 
-## 真机验证清单
+Windows 用户可将本源码包覆盖 GitHub 原项目对应文件（注意隐藏目录 `.github` 也要提交），配置 Secrets，然后 push 到 main，或在 Actions 中手动触发 Build TrollStore IPA。成功后下载构建 artifact 中的 IPA，再通过 TrollStore 安装。此次未在 Xcode 中构建，也未对真机签名/安装和在线接口进行测试。
 
-1. 启动后**直接显示**高德地图（全国视野），无需点任何按钮。若是空白网格：检查高德控制台 iOS Key 的安全码是否为 `com.routeoptimizer.app`（配错会自动切苹果地图并提示）。
-2. 输入起终点 → 勾选「不走高速」→ 开始算路 / AI 智能规划：结果里不应有含高速的推荐路线，AI 推荐的是全程无高速路线。
-3. 顶部月亮/太阳按钮切换亮暗主题。
-4. 右上角「手绘」→ 地图点 2 个以上位置 → 每段出现白边深色路线；「撤销 / 清空 / 完成」可用。
-5. 选中路线 → 「去高德导航」：高德 App 打开并带入起终点（手绘带途经点）。
+## 目录
 
-> ⚠️ 仓库为公开仓库，两把高德 Key 与豆包 Key 均硬编码在源码中，建议定期重置。
+- `RouteOptimizer/HybridPlanner.swift`：有限走廊/分段搜索、综合评分、几何校验、导航控制点。
+- `RouteOptimizer/RouteViewModel.swift`：输入解析、算路编排、选择及发送逻辑。
+- `RouteOptimizer/AMapService.swift`：高德接口、地点解析、道路分类。
+- `RouteOptimizer/AMapLauncher.swift`：官方 iOS URI 和网页降级。
+- `RouteOptimizer/DoubaoClient.swift`：结构化意图解析。
+- `Tests/CoreTests.swift` / `scripts/test_core.py`：核心离线断言及模拟分段算路。
+- `REBUILD.md`：真机验收与后续开发计划。

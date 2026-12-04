@@ -12,11 +12,11 @@ import AMapFoundationKit
 ///   `platform=JS&s=rsv3&jscode=<安全密钥>` 后即可正常调用，且不校验 Referer。
 enum AMapConfig {
     /// 高德 iOS 平台 Key（安全码 / Bundle ID：com.routeoptimizer.app）
-    static let iosKey = "502d97ebf7f6d5f559e725769eb7a016"
+    static let iosKey = LocalSecrets.amapIOSKey
     /// 高德 Web端(JS API) Key
-    static let jsKey = "432184fb920b7955e175213f5e919b3e"
+    static let jsKey = LocalSecrets.amapJSKey
     /// 高德安全密钥 securityJsCode
-    static let securityJsCode = "5c0ad44ed31e86c347cd6b468c27bf8e"
+    static let securityJsCode = LocalSecrets.amapSecurityCode
 
     /// 初始化原生地图 SDK。**必须在任何 MAMapView 实例化之前调用**（AppDelegate 启动时）。
     ///

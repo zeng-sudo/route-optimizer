@@ -221,7 +221,7 @@ struct RootView: View {
                     HStack(spacing: 6) {
                         Text(c.label).font(.subheadline.weight(.bold)).lineLimit(1)
                         if c.isAIChoice {
-                            Text("✦ AI 推荐").font(.caption2).foregroundColor(.purple)
+                            Text("✦ 综合推荐").font(.caption2).foregroundColor(.purple)
                         }
                     }
                     Text(c.summary).font(.caption).foregroundColor(.secondary).lineLimit(1)
@@ -294,7 +294,7 @@ struct RootView: View {
                         .foregroundColor(.white)
                         .cornerRadius(12)
                 }
-                .disabled(vm.isCalculating)
+                .disabled(vm.isCalculating || vm.isPlanning || vm.drawMode)
 
                 roadShareSection
 
@@ -355,7 +355,7 @@ struct RootView: View {
                     .foregroundColor(.white)
                     .cornerRadius(10)
                 }
-                .disabled(vm.isPlanning)
+                .disabled(vm.isPlanning || vm.isCalculating || vm.drawMode)
 
                 Spacer(minLength: 0)
             }
@@ -409,7 +409,7 @@ struct RootView: View {
             .background(Color(.secondarySystemBackground))
             .cornerRadius(8)
 
-            if vm.waypoints.count < 3 {
+            if vm.waypoints.count < 8 {
                 Button {
                     vm.waypoints.append("")
                 } label: {
@@ -451,7 +451,7 @@ struct RootView: View {
     private var policySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("路线策略").font(.subheadline.weight(.bold))
-            Text("多选，AI 智能规划会参考所选策略；算路时每种策略各算一条").font(.caption).foregroundColor(.secondary)
+            Text("多选：禁高速为约束，其他策略用于生成候选和综合评分").font(.caption).foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(vm.policies.indices, id: \.self) { i in
@@ -484,7 +484,7 @@ struct RootView: View {
             }
 
             if vm.roadShares.allSatisfy({ $0.percent == 0 }) {
-                Text("AI 智能规划后，这里会显示四类道路的占比结果")
+                Text("规划后显示道路分类估算，城市道路和未识别道路单列")
                     .font(.caption)
                     .foregroundColor(.secondary)
             } else {
@@ -536,7 +536,7 @@ struct RootView: View {
                 Circle().fill(routeColor(c)).frame(width: 10, height: 10)
                 Text(c.label).font(.subheadline.weight(.bold))
                 if c.isAIChoice {
-                    Text("✦ AI 推荐").font(.caption).foregroundColor(.purple)
+                    Text("✦ 综合推荐").font(.caption).foregroundColor(.purple)
                 }
                 if selected {
                     Text("当前")
@@ -565,6 +565,8 @@ struct RootView: View {
                     .lineLimit(2)
             }
 
+            Text("高德会根据控制点重新算路，不保证完全复现。")
+                .font(.caption2).foregroundColor(.secondary)
             HStack(spacing: 10) {
                 Button {
                     vm.select(c.id)
@@ -578,12 +580,12 @@ struct RootView: View {
                         .cornerRadius(8)
                 }
 
-                if !c.isUserDrawn && vm.resolvedWaypoints.count > 1 {
+                if c.navigationStops.count > 2 {
                     Menu {
-                        ForEach(0...vm.resolvedWaypoints.count, id: \.self) { i in
+                        ForEach(0...(c.navigationStops.count - 2 + 1), id: \.self) { i in
                             Button(i == 0
-                                   ? "整条路线（含 \(vm.resolvedWaypoints.count) 个途经点）"
-                                   : "第 \(i) 段：\(vm.stopName(i - 1)) → \(vm.stopName(i))") {
+                                   ? "整条路线（含 \(c.navigationStops.count - 2) 个控制点）"
+                                   : "第 \(i) 段：\(c.navigationStops[i - 1].name) → \(c.navigationStops[i].name)") {
                                 vm.sendToAMap(c, segment: i == 0 ? nil : i - 1)
                             }
                         }
@@ -592,7 +594,7 @@ struct RootView: View {
                     }
                 } else {
                     Button { vm.sendToAMap(c) } label: {
-                        sendLabel(c.isUserDrawn ? "发送到高德导航（含全部节点）" : "发送到高德导航")
+                        sendLabel("发送到高德（重新算路）")
                     }
                 }
             }

@@ -16,12 +16,14 @@ struct RoutePolicy: Identifiable, Equatable {
         RoutePolicy(id: 10, label: "高德默认", isOn: true),
         RoutePolicy(id: 19, label: "高速优先"),
         RoutePolicy(id: 13, label: "不走高速"),
-        RoutePolicy(id: 16, label: "少走高速、避免拥堵"),
+        RoutePolicy(id: 15, label: "不走高速、避免拥堵"),
+        RoutePolicy(id: 16, label: "不走高速、避免收费"),
+        RoutePolicy(id: 14, label: "避免收费"),
         RoutePolicy(id: 12, label: "避免拥堵")
     ]
 
     static func policyName(_ id: Int) -> String {
-        all.first(where: { $0.id == id })?.label ?? "策略 \(id)"
+        id == 99 ? "智能混合" : (all.first(where: { $0.id == id })?.label ?? "策略 \(id)")
     }
 }
 
@@ -71,7 +73,9 @@ struct RoadShare: Identifiable {
         RoadShare(key: "highway", label: "高速公路", colorHex: "#ef4444"),
         RoadShare(key: "national", label: "国道", colorHex: "#2563eb"),
         RoadShare(key: "provincial", label: "省道", colorHex: "#0ea5e9"),
-        RoadShare(key: "county", label: "县乡道路", colorHex: "#22c55e")
+        RoadShare(key: "county", label: "县乡道路", colorHex: "#22c55e"),
+        RoadShare(key: "other", label: "城市及其他道路", colorHex: "#64748b"),
+        RoadShare(key: "unknown", label: "未识别道路", colorHex: "#94a3b8")
     ]
 
     static func list(from shares: [String: Int]) -> [RoadShare] {
@@ -90,6 +94,7 @@ struct PlacePoint: Equatable {
     var lng: Double
     var lat: Double
     var district: String = ""
+    var poiID: String = ""
 }
 
 // MARK: - 出行方式（手绘路线）
@@ -142,6 +147,7 @@ struct AMapPath: Equatable {
     var restriction: Int   // 1 = 有限行
     var steps: [AMapStep]
     var points: [[Double]] // 全程 [lng, lat]
+    var segmentPreferencePenalty: Double = 0
 }
 
 // MARK: - 候选路线
@@ -166,6 +172,8 @@ struct CandidateRoute: Identifiable {
     var isUserDrawn: Bool = false
     /// 手绘路线的节点数
     var nodeCount: Int = 0
+    var navigationStops: [PlacePoint] = []
+    var navigationTravel: DrawTravel = .driving
 
     var shareList: [RoadShare] { RoadShare.list(from: shares) }
     var summary: String {

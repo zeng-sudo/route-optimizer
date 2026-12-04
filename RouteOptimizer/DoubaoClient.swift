@@ -5,7 +5,7 @@ import Foundation
 struct DoubaoClient {
 
     /// 内嵌密钥（仅个人自用，风险自担）
-    static let apiKey = "ark-98ae5a5d-29f1-4ff6-a385-04f5f9b84737-bef4b"
+    static let apiKey = LocalSecrets.doubaoAPIKey
     static let endpoint = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
     static let model = "doubao-seed-2-1-pro-260915"
 
@@ -23,6 +23,7 @@ struct DoubaoClient {
         req.httpMethod = "POST"
         req.timeoutInterval = timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard !apiKey.isEmpty else { throw AppError("未配置豆包 API Key") }
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
 
         let body: [String: Any] = [
@@ -37,7 +38,7 @@ struct DoubaoClient {
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await URLSession.shared.routeData(for: req)
         guard let http = resp as? HTTPURLResponse else {
             throw NSError(domain: "Doubao", code: -1, userInfo: [NSLocalizedDescriptionKey: "无响应"])
         }
@@ -82,11 +83,13 @@ struct DoubaoClient {
     {
       "origin": "起点地名（明确提到才填，否则空字符串）",
       "destination": "终点地名（明确提到才填，否则空字符串）",
-      "waypoints": ["途经点地名数组，最多3个"],
+      "waypoints": ["途经点地名数组，最多8个"],
       "roadPreferences": { "highway": 0, "national": 30, "provincial": 30, "county": 40 },
       "avoidHighway": true,
-      "policies": [0,10,13,16,12,19 中的数字数组，1-4个；0=时间优先],
-      "mixedPlan": [ {"place":"分段点地名","policy":13或19,"note":"普通道路"} ],
+      "policies": [10,12,13,14,15,16,19 中的数字数组，1-4个],
+      "initialPolicy": 13,
+      "initialRoadKind": "national",
+      "mixedPlan": [ {"place":"分段点地名","policy":13或19,"note":"普通道路","roadKind":"national|provincial|county|highway|any"} ],
       "interpretation": "不超过70字中文复述理解"
     }
     重要规则：
@@ -96,26 +99,26 @@ struct DoubaoClient {
     - "不走高速/别上高速"：avoidHighway=true，highway=0，把份额分给其他三类。
     - "走高速/赶时间/高速优先"：avoidHighway=false，highway可提高，policies 含 19（高速优先）。
     - "国道/省道"相应调高；"乡镇/村道/厂区/县道/小路/风景"调高 county。
-    - "省钱/少收费"policies含16；"避开拥堵"policies含12。
-    - 路线策略合并规则：时间优先与高速优先已合并为「高速优先」(19)；「少走高速、避免拥堵」(16) 表示少走高速且避免拥堵。
-    - policies 只能从 [10(高德默认), 19(高速优先), 13(不走高速), 16(少走高速、避免拥堵), 12(避免拥堵)] 中选择，1-4个。
+    - "省钱/少收费"policies含14；"避开拥堵"policies含12。
+    - 路线策略合并规则：时间优先与高速优先已合并为「高速优先」(19)；「不走高速、避免拥堵」(15)，「不走高速、避免收费」(16)。
+    - policies 只能从 [10(高德默认), 19(高速优先), 13(不走高速), 15(不走高速、避免拥堵), 16(不走高速、避免收费), 14(避免收费), 12(避免拥堵)] 中选择，1-4个。
     - mixedPlan 是关键：当用户描述包含"先…再…后…"、"上高速/下高速"、"到X之后走Y"等分段意图时，务必提取。每个分段点用 place 记录地名，policy 表示该点之后那一段的策略（高速段用19，普通段用13，默认用10），note 用简短中文标注。
     - 例："先走国道到巩义再上高速"→ mixedPlan=[{"place":"巩义","policy":19,"note":"上高速"}]。
-    - 没有明确分段意图时 mixedPlan 返回空数组 []。
+    - 每一段还要填写 roadKind，只有明确偏好才选 national(国道)、provincial(省道)、county(县乡道)、highway(高速)，否则 any。initialRoadKind 同理。没有明确分段意图时 mixedPlan 返回空数组 []。initialPolicy 表示起点至第一分段点的策略；明确先走普通道路填13，先走高速填19，否则10。若允许局部高速，avoidHighway=false。waypoints 必须按行驶顺序包含用户明确要求的必经地点及分段点，不能编造。
     - 地名原样提取，不要补充用户没说的地点。
     """
 
     static func parse(text: String, currentOrigin: String, currentDestination: String,
-                      policies: [Int] = []) async throws -> [String: Any] {
+                      policies: [Int] = [], currentWaypoints: [String] = []) async throws -> [String: Any] {
         let policyNames: [Int: String] = [
             10: "高德默认", 19: "高速优先", 13: "不走高速",
-            16: "少走高速、避免拥堵", 12: "避免拥堵"
+            16: "不走高速、避免收费", 15: "不走高速、避免拥堵", 14: "避免收费", 12: "避免拥堵"
         ]
         let policyDesc = policies.isEmpty
             ? "（未勾选策略，按默认处理）"
             : "（用户已勾选策略：" + policies.map { policyNames[$0] ?? "\($0)" }.joined(separator: "、") + "）"
 
-        let user = "用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n用户勾选的路线策略：\(policyDesc)\n（重要：AI 规划必须参考用户已勾选的路线策略，将其体现到 roadPreferences 的 highway 占比和 policies 输出中。如果用户描述里没有明确起点/终点，origin/destination 返回空字符串，表示沿用当前值。）"
+        let user = "用户描述：\(text)\n\n当前起点：\(currentOrigin.isEmpty ? "未设置" : currentOrigin)\n当前终点：\(currentDestination.isEmpty ? "未设置" : currentDestination)\n当前必经点（必须保留顺序）：\(currentWaypoints.joined(separator:"、"))\n用户勾选的路线策略：\(policyDesc)\n（重要：AI 规划必须参考用户已勾选的路线策略，将其体现到 roadPreferences 的 highway 占比和 policies 输出中。如果用户描述里没有明确起点/终点，origin/destination 返回空字符串，表示沿用当前值。）"
 
         // 与 server.js 一致：预算逐级加大重试 2 次
         let budgets = [2000, 4000]
@@ -124,7 +127,7 @@ struct DoubaoClient {
             do {
                 let (content, reasoning) = try await chat(system: parseSystemPrompt, user: user,
                                                           temperature: 0.1, budget: budget)
-                var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty {
                     // 从 reasoning_content 里抢救 JSON
                     if let rescued = extractJSON(reasoning), rescued["origin"] != nil || rescued["destination"] != nil {
@@ -160,7 +163,7 @@ struct DoubaoClient {
         }
         var sum = prefs.values.reduce(0, +)
         if sum != 100 && sum > 0 {
-            var keys = ["highway", "national", "provincial", "county"]
+            let keys = ["highway", "national", "provincial", "county"]
             for k in keys { prefs[k] = (prefs[k]! * 20 / sum) * 5 }
             sum = prefs.values.reduce(0, +)
             var diff = 100 - sum
@@ -174,17 +177,17 @@ struct DoubaoClient {
         }
         if (r["avoidHighway"] as? Bool) == true { prefs["highway"] = 0 }
 
-        let validPolicies = [10, 12, 13, 16, 19]
+        let validPolicies = [10, 12, 13, 14, 15, 16, 19]
         var policies: [Int] = (r["policies"] as? [Any] ?? [])
             .compactMap { ($0 as? NSNumber)?.intValue }
             .filter { validPolicies.contains($0) }
-        policies = Array(Set(policies)).prefix(4).map { $0 }
+        policies = Array(Set(policies)).sorted().prefix(4).map { $0 }
         if policies.isEmpty { policies = ((r["avoidHighway"] as? Bool) == true) ? [13, 16] : [10, 19] }
 
         let waypoints = (r["waypoints"] as? [Any] ?? [])
             .compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-            .prefix(3).map { $0 }
+            .prefix(8).map { $0 }
 
         let mixedPlan = (r["mixedPlan"] as? [Any] ?? []).compactMap { item -> [String: Any]? in
             guard let s = item as? [String: Any],
@@ -192,7 +195,7 @@ struct DoubaoClient {
                   !place.isEmpty else { return nil }
             let policyNum = (s["policy"] as? NSNumber)?.intValue ?? 13
             let policy = validPolicies.contains(policyNum) ? policyNum : 13
-            return ["place": place, "policy": policy, "note": (s["note"] as? String) ?? ""]
+            return ["place": place, "policy": policy, "note": (s["note"] as? String) ?? "", "roadKind": (s["roadKind"] as? String) ?? "any"]
         }.prefix(4).map { $0 }
 
         return [
@@ -200,9 +203,11 @@ struct DoubaoClient {
             "destination": (r["destination"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             "waypoints": waypoints,
             "roadPreferences": prefs,
-            "avoidHighway": (r["avoidHighway"] as? Bool) ?? true,
+            "avoidHighway": (r["avoidHighway"] as? Bool) ?? false,
+            "initialPolicy": validPolicies.contains((r["initialPolicy"] as? NSNumber)?.intValue ?? 10) ? ((r["initialPolicy"] as? NSNumber)?.intValue ?? 10) : 10,
             "policies": policies,
             "mixedPlan": mixedPlan,
+            "initialRoadKind": (r["initialRoadKind"] as? String) ?? "any",
             "interpretation": String(((r["interpretation"] as? String) ?? "").prefix(120))
         ]
     }
@@ -265,7 +270,7 @@ struct DoubaoClient {
             do {
                 let (content, reasoning) = try await chat(system: recommendSystemPrompt, user: user,
                                                           temperature: 0.2, budget: budget)
-                var text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty {
                     if let rescued = extractJSON(reasoning) {
                         return ["result": rescued]

@@ -6,3 +6,5 @@ Podfile.lock
 DerivedData/
 build/
 *.ipa
+
+RouteOptimizer/LocalSecrets.swift
