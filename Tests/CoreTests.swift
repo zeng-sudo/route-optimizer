@@ -76,17 +76,18 @@ check(AMapLauncher.nativeURL(origin:a,destination:b,vias:aa) != AMapLauncher.nat
 let vm=RouteViewModel()
 vm.originText="起点"; vm.destinationText="终点"
 vm.choosePolicy(1); vm.toggleRoad("highway"); vm.toggleCongestion()
-check(!vm.isPlanning && !vm.isCalculating && vm.candidates.isEmpty,"strategy changes never auto-start routing")
-let continuous=path("G312",[[121,31],[121.1,31],[121.2,31]],20000)
-let reversed=path("G312",[[121.1,31],[121.05,31],[121.2,31]],25000)
-check(DrawRoutePlanner.reversal(p,reversed)>0.9,"penalize opposite-direction continuation")
-check(DrawRoutePlanner.join(p,path("G312",[[121.101,31],[121.2,31]]))==nil,"reject disconnected drawing join")
-let matched=try await DrawRoutePlanner.plan(nodes:[a,via,b],travel:.driving,fee:10,roads:Set(RoadStrategy.keys),congestion:false,fetch:{ _,_,vias,_,_ in
-    guard vias==[via] else { throw AppError("waypoint missing") }
-    return [continuous]
-})
-check(matched.stops.count==3 && matched.path.points==continuous.points,"joint driving query preserves all nodes")
-check(DrawRoutePlanner.matchedStops(continuous,nodes:[a,PlacePoint(name:"off-road",lng:121.1,lat:31.1),b])==nil,"reject distant sketch node")
+check(!vm.isPlanning && !vm.isCalculating && vm.candidates.isEmpty,"strategy changes do not start routing")
+let firstMatch=try await SketchJunctionPlanner.extend(nodes:[a,via],travel:.driving,previous:nil,earlier:nil,fetch:{ _,_,_,_ in [p] })
+let direct=path("G312",[[121,31],[121.1,31],[121.2,31]],20000)
+let backtrack=path("G312",[[121.1,31],[121.05,31],[121.2,31]],30000)
+check(SketchJunctionPlanner.reversal(p,backtrack)>0.9,"junction U-turn penalty")
+let nextMatch=try await SketchJunctionPlanner.extend(nodes:[a,via,b],travel:.driving,previous:firstMatch,earlier:nil,fetch:{ _,_,v,_ in v.isEmpty ? [backtrack] : [direct] })
+check(nextMatch.path.points==direct.points && nextMatch.stops.count==3,"joint last two legs beat backtracking")
+check(SketchJunctionPlanner.join(p,path("G312",[[121.101,31],[121.2,31]]))==nil,"reject disconnected junction")
+let c=PlacePoint(name:"第四点",lng:121.3,lat:31)
+let tail=path("G312",[[121.1,31],[121.2,31],[121.3,31]],20000)
+let extended=try await SketchJunctionPlanner.extend(nodes:[a,via,b,c],travel:.driving,previous:nextMatch,earlier:firstMatch,fetch:{ _,_,v,_ in v.isEmpty ? [] : [tail] })
+check(extended.path.points.prefix(p.points.count).elementsEqual(p.points) && extended.stops.count==4,"preserve earlier road and all nodes")
 print("All core checks passed (no network; platform APIs stubbed).")
 }
 }

@@ -144,9 +144,9 @@ struct AMapNativeView: UIViewRepresentable {
             self.drawPoints = drawPoints
             self.drawGaps = drawGaps
 
-            let content = routes.map { "\($0.id)#\($0.points.count)" }.joined(separator: ",")
+            let content = routes.map { "\($0.id)#\($0.points.hashValue)" }.joined(separator: ",")
                 + "|\(startName)#\(endName)#\(waypoints.count)"
-                + "|\(drawPoints.count)#\(drawGaps.count)"
+                + "|\(drawPoints.map { [$0.lng,$0.lat] }.hashValue)#\(drawGaps.map { $0.map { [$0.lng,$0.lat] } }.hashValue)"
             let contentChanged = content != contentSig
             let selectionChanged = selectedId != self.selectedId
 

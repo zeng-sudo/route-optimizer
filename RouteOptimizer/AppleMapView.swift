@@ -34,8 +34,8 @@ struct AppleMapView: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         let c = context.coordinator
-        let sig = routes.map { "\($0.id)#\($0.points.count)" }.joined(separator: ",")
-            + "|\(drawPoints.count)#\(drawGaps.count)"
+        let sig = routes.map { "\($0.id)#\($0.points.hashValue)" }.joined(separator: ",")
+            + "|\(drawPoints.map { [$0.lng,$0.lat] }.hashValue)#\(drawGaps.map { $0.map { [$0.lng,$0.lat] } }.hashValue)"
         if sig != c.routeSig || selectedId != c.selectedId {
             c.routeSig = sig
             c.selectedId = selectedId

@@ -161,7 +161,7 @@ struct RootView: View {
             }
             .pickerStyle(SegmentedPickerStyle())
 
-            Text("点击地图绘制节点，先显示虚线草稿。点击「匹配并完成」后，联合规划整条路线，优化相邻路段衔接。")
+            Text("点击地图添加节点，实时匹配道路并优化相邻段衔接；可加任意多个节点，最后点「完成」")
                 .font(.caption2)
                 .foregroundColor(.secondary)
                 .lineLimit(3)
@@ -190,7 +190,7 @@ struct RootView: View {
                 .disabled(vm.drawPoints.isEmpty)
 
                 Button { vm.endDraw() } label: {
-                    Text(vm.drawPending > 0 ? "匹配中…" : "匹配并完成")
+                    Text("完成")
                         .font(.subheadline.weight(.bold))
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
@@ -198,7 +198,7 @@ struct RootView: View {
                         .background(Color(hex: "#111827"))
                         .cornerRadius(10)
                 }
-                .disabled(vm.drawPoints.count < 2 || vm.drawPending > 0)
+                .disabled(vm.drawPending > 0)
             }
         }
         .padding(.horizontal, 16)
@@ -212,7 +212,7 @@ struct RootView: View {
     }
 
     private var drawStatus: String {
-        if vm.drawPending > 0 { return "联合匹配与衔接优化中…" }
+        if vm.drawPending > 0 { return "匹配道路中…（\(vm.drawPending) 段）" }
         return "已点 \(vm.drawPoints.count) 处"
     }
 
@@ -335,13 +335,13 @@ struct RootView: View {
 
     private var planningActions: some View {
         VStack(alignment:.leading,spacing:8) {
-            HStack(spacing: 10) {
-                Button(action: vm.smartPlan) {
-                    Label(vm.isPlanning ? "规划中…" : "AI 智能规划", systemImage:"sparkles")
+            HStack(spacing:10) {
+                Button(action:vm.smartPlan) {
+                    Label(vm.isPlanning ? "规划中…" : "AI 智能规划",systemImage:"sparkles")
                         .font(.subheadline.weight(.bold)).frame(maxWidth:.infinity)
                         .padding(.vertical,12).background(Color.purple).foregroundColor(.white).cornerRadius(10)
                 }
-                Button(action: vm.calculate) {
+                Button(action:vm.calculate) {
                     Label(calcButtonText,systemImage:"arrow.clockwise")
                         .font(.subheadline.weight(.bold)).frame(maxWidth:.infinity)
                         .padding(.vertical,12).background(Color.blue).foregroundColor(.white).cornerRadius(10)
@@ -433,7 +433,7 @@ struct RootView: View {
     private var policySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("收费策略").font(.subheadline.weight(.bold))
-            Text("收费与道路独立；修改后手动点击规划或重新算路").font(.caption).foregroundColor(.secondary)
+            Text("修改策略后，手动点击 AI 智能规划或重新算路").font(.caption).foregroundColor(.secondary)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(vm.policies.indices, id: \.self) { i in
